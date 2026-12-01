@@ -23,6 +23,7 @@ type LLMConfig struct {
 	Backend          string `yaml:"backend"`
 	Model            string `yaml:"model"`
 	BaseURL          string `yaml:"base_url"`
+	APIKey           string `yaml:"api_key"` // openai only; sent as a bearer token
 	EmbeddingModel   string `yaml:"embedding_model"`
 	EmbeddingBaseURL string `yaml:"embedding_base_url"`
 	MaxInputChars    int    `yaml:"max_input_chars"`
@@ -366,6 +367,9 @@ func (c *Config) validate() error {
 				}
 			}
 		}
+	}
+	if c.LLM.APIKey != "" && c.LLM.Backend != "openai" {
+		return fmt.Errorf("llm.api_key: only supported by the openai backend")
 	}
 	if c.LLM.TimeoutSeconds < 0 {
 		return fmt.Errorf("llm.timeout_seconds: must be positive; expected a value in seconds")

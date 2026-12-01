@@ -18,7 +18,7 @@ func TestInputModesAndSourceText(t *testing.T) {
 	if NewOllama("http://localhost:11434", "m").InputMode() != PathInput {
 		t.Fatal("Ollama must use path input")
 	}
-	if NewOpenAI("http://127.0.0.1:1/v1", "m").InputMode() != TextInput {
+	if NewOpenAI("http://127.0.0.1:1/v1", "m", "").InputMode() != TextInput {
 		t.Fatal("OpenAI must use text input")
 	}
 }
@@ -34,7 +34,7 @@ func (rt *countingRoundTripper) RoundTrip(*http.Request) (*http.Response, error)
 
 func TestOpenAIDigestRejectsRemoteEndpointBeforeRequest(t *testing.T) {
 	rt := &countingRoundTripper{}
-	a := NewOpenAI("http://203.0.113.10/v1", "m")
+	a := NewOpenAI("http://203.0.113.10/v1", "m", "")
 	a.client.Transport = rt
 
 	_, err := a.Digest(context.Background(), DigestRequest{SourceText: "source"})
@@ -53,7 +53,7 @@ func TestOpenAIDigestAcceptsLoopbackEndpoint(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res, err := NewOpenAI(srv.URL, "m").Digest(context.Background(), DigestRequest{SourceText: "source"})
+	res, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourceText: "source"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestOpenAIDigestPostsCompleteTextAndMetadata(t *testing.T) {
 		_, _ = w.Write([]byte("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"```markdown\\n# Page\\n```\"}}]}"))
 	}))
 	defer srv.Close()
-	a := NewOpenAI(srv.URL+"/v1/", "model")
+	a := NewOpenAI(srv.URL+"/v1/", "model", "")
 	res, err := a.Digest(context.Background(), DigestRequest{SourcePath: "/private/a.pdf", SourceExt: ".pdf", SchemaText: "SCHEMA", PageSlug: "slug", SourceText: "complete source text"})
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +108,7 @@ func TestOpenAIDigestTruncatedOutputPermanent(t *testing.T) {
 		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"length","message":{"content":"---\ntitle: Cut\n---\n\n## 요약\n\nhalf"}}]}`))
 	}))
 	defer srv.Close()
-	res, err := NewOpenAI(srv.URL, "m").Digest(context.Background(), DigestRequest{SourceText: "x"})
+	res, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourceText: "x"})
 	if err == nil || errors.Is(err, ErrTransient) {
 		t.Fatalf("res=%v err=%v; want permanent error", res, err)
 	}
@@ -125,7 +125,7 @@ func TestOpenAIHTTPClassification(t *testing.T) {
 				_, _ = w.Write([]byte(`{"error":{"message":"bad"}}`))
 			}))
 			defer srv.Close()
-			_, err := NewOpenAI(srv.URL, "m").Digest(context.Background(), DigestRequest{SourceText: "x"})
+			_, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourceText: "x"})
 			if err == nil || errors.Is(err, ErrTransient) != tc.transient {
 				t.Fatalf("err=%v transient=%v", err, tc.transient)
 			}
@@ -139,7 +139,7 @@ func TestOpenAIUnloadedModelMessageTransient(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"error":{"message":"` + msg + `"}}`))
 		}))
-		_, err := NewOpenAI(srv.URL, "m").Digest(context.Background(), DigestRequest{SourceText: "x"})
+		_, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourceText: "x"})
 		srv.Close()
 		if err == nil || !errors.Is(err, ErrTransient) {
 			t.Fatalf("message %q err=%v", msg, err)
@@ -148,7 +148,7 @@ func TestOpenAIUnloadedModelMessageTransient(t *testing.T) {
 }
 
 func TestOpenAIRejectsMissingSourceText(t *testing.T) {
-	a := NewOpenAI("http://127.0.0.1:1/v1", "m")
+	a := NewOpenAI("http://127.0.0.1:1/v1", "m", "")
 	_, err := a.Digest(context.Background(), DigestRequest{SourcePath: "/x.pdf"})
 	if err == nil {
 		t.Fatal("expected missing source text error")
@@ -163,15 +163,43 @@ func TestOpenAIReady(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":[{"id":"m","loaded":true}]}`))
 	}))
 	defer srv.Close()
-	if err := CheckOpenAIReady(context.Background(), srv.URL+"/v1/", "m"); err != nil {
+	if err := CheckOpenAIReady(context.Background(), srv.URL+"/v1/", "m", ""); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOpenAIRequestsSendBearerOnlyWhenKeySet(t *testing.T) {
+	for _, key := range []string{"", "sk-local"} {
+		var auths []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			auths = append(auths, r.Header.Get("Authorization"))
+			if r.URL.Path == "/v1/models" {
+				_, _ = w.Write([]byte(`{"data":[{"id":"m"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"# Page"}}]}`))
+		}))
+		if err := CheckOpenAIReady(context.Background(), srv.URL+"/v1", "m", key); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := NewOpenAI(srv.URL+"/v1", "m", key).Digest(context.Background(), DigestRequest{SourceText: "x"}); err != nil {
+			t.Fatal(err)
+		}
+		srv.Close()
+		want := ""
+		if key != "" {
+			want = "Bearer " + key
+		}
+		if len(auths) != 2 || auths[0] != want || auths[1] != want {
+			t.Fatalf("key=%q Authorization=%q, want %q on both requests", key, auths, want)
+		}
 	}
 }
 
 func TestOpenAIReadyMissingOrUnloaded(t *testing.T) {
 	for _, body := range []string{`{"data":[{"id":"other"}]}`, `{"data":[{"id":"m","loaded":false}]}`} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
-		err := CheckOpenAIReady(context.Background(), srv.URL+"/v1", "m")
+		err := CheckOpenAIReady(context.Background(), srv.URL+"/v1", "m", "")
 		srv.Close()
 		if err == nil {
 			t.Fatal("expected readiness error")
@@ -190,7 +218,7 @@ func TestOpenAICanonicalURLAndRedirectDisabled(t *testing.T) {
 		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
 	}))
 	defer redir.Close()
-	_, err := NewOpenAI(redir.URL+"/v1/", "m").Digest(context.Background(), DigestRequest{SourceText: "x"})
+	_, err := NewOpenAI(redir.URL+"/v1/", "m", "").Digest(context.Background(), DigestRequest{SourceText: "x"})
 	if err == nil || redirected {
 		t.Fatalf("redirect should fail without follow-on request: err=%v redirected=%v", err, redirected)
 	}
@@ -201,7 +229,7 @@ func TestOpenAIReadyDeadline(t *testing.T) {
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if err := CheckOpenAIReady(ctx, srv.URL, "m"); err == nil || !errors.Is(err, ErrTransient) {
+	if err := CheckOpenAIReady(ctx, srv.URL, "m", ""); err == nil || !errors.Is(err, ErrTransient) {
 		t.Fatalf("err=%v", err)
 	}
 }

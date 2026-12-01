@@ -141,6 +141,7 @@ llm:
   backend: string       # default "claudecode". Allowed: "claudecode", "ollama", "openai".
   model: string         # optional generally; required by "openai".
   base_url: string      # ollama/openai API root; openai must be loopback http.
+  api_key: string       # optional; openai only. Sent as `Authorization: Bearer <api_key>`.
   max_input_chars: int  # openai source text ceiling, 1..1000000; required by openai.
   timeout_seconds: int  # optional. Per-digest-call bound. Default: 300. Negative rejected.
   embedding_model: string    # optional. Required by `cogvault embed` (§9.8).
@@ -201,6 +202,7 @@ later (0001). Rejected:
   `base_url`, a missing `model`, a `sources[].types` entry other than `pdf`,
   `md`, `markdown`, or `txt`, or
   `max_input_chars` outside 1..1000000.
+- A non-empty `llm.api_key` with any backend other than `openai`.
 - `max_file_size_mb` negative (zero or omitted defaults to 32).
 - `auth.mode` outside `none`/`bearer`/`oauth`.
 - `auth.oauth.issuer` empty or not an absolute `https://` URL, when `auth.mode`
@@ -2181,7 +2183,8 @@ sends `reasoning_effort: "none"` and `max_tokens: 4096`; a response with
   direction / equal) → error. `db_path` inside `wiki_dir` → error. Unknown key →
   error. Backend must be `claudecode`, `ollama`, or `openai`; OpenAI requires a
   loopback base URL, model, sources limited to `pdf`/`md`/`markdown`/`txt`, and
-  `max_input_chars` in 1..1000000.
+  `max_input_chars` in 1..1000000. `api_key` is accepted only for `openai`; when
+  set, both the readiness and digest requests carry it as a bearer token.
 
 ### Storage
 - Whole wiki root writable; `_schema.md` write → `ErrPermission`. `..`/absolute →

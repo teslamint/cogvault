@@ -655,3 +655,20 @@ func TestOpenAIConfigRejectsUnsupportedSource(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+func TestOpenAIConfigAPIKeyOnlyForOpenAI(t *testing.T) {
+	base := "wiki_dir: /data/wiki\ndb_path: /state/db.db\nsources:\n  - path: /data/src\n    types: [pdf]\nllm:\n"
+	cfg, err := Load(writeConfigFile(t, base+"  backend: openai\n  model: m\n  base_url: http://localhost:8888/v1\n  max_input_chars: 100\n  api_key: sk-local\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.LLM.APIKey != "sk-local" {
+		t.Fatalf("api_key=%q", cfg.LLM.APIKey)
+	}
+	for _, backend := range []string{"claudecode", "ollama"} {
+		_, err := Load(writeConfigFile(t, base+"  backend: "+backend+"\n  api_key: sk-local\n"))
+		if err == nil || !strings.Contains(err.Error(), "llm.api_key") {
+			t.Fatalf("backend %s: err=%v, want llm.api_key rejection", backend, err)
+		}
+	}
+}

@@ -24,10 +24,12 @@ const (
 type OpenAI struct {
 	baseURL string
 	model   string
+	apiKey  string
 	client  *http.Client
 }
 
-func NewOpenAI(baseURL, model string, opts ...Option) *OpenAI {
+// NewOpenAI builds the adapter. A non-empty apiKey is sent as a bearer token.
+func NewOpenAI(baseURL, model, apiKey string, opts ...Option) *OpenAI {
 	ao := adapterOptions{timeout: defaultTimeout}
 	for _, opt := range opts {
 		opt(&ao)
@@ -38,6 +40,7 @@ func NewOpenAI(baseURL, model string, opts ...Option) *OpenAI {
 	return &OpenAI{
 		baseURL: canonicalBaseURL(baseURL),
 		model:   model,
+		apiKey:  apiKey,
 		client: &http.Client{
 			Timeout:       ao.timeout,
 			CheckRedirect: disableRedirects,
@@ -75,6 +78,7 @@ func (o *OpenAI) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 		return nil, fmt.Errorf("llm.Digest %s: %w", req.SourcePath, err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
+	setBearer(httpReq, o.apiKey)
 	resp, err := o.client.Do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("llm.Digest %s: %w: %w", req.SourcePath, err, ErrTransient)
@@ -126,7 +130,7 @@ func (o *OpenAI) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 	return nil, fmt.Errorf("llm.Digest %s: no usable response choice", req.SourcePath)
 }
 
-func CheckOpenAIReady(ctx context.Context, baseURL, model string) error {
+func CheckOpenAIReady(ctx context.Context, baseURL, model, apiKey string) error {
 	if err := validateLoopbackURL(baseURL); err != nil {
 		return err
 	}
@@ -137,6 +141,7 @@ func CheckOpenAIReady(ctx context.Context, baseURL, model string) error {
 	if err != nil {
 		return fmt.Errorf("openai readiness: %w", err)
 	}
+	setBearer(req, apiKey)
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("openai readiness: %w: %w", err, ErrTransient)
@@ -181,6 +186,12 @@ func disableRedirects(*http.Request, []*http.Request) error {
 }
 
 func canonicalBaseURL(raw string) string { return strings.TrimRight(raw, "/") }
+
+func setBearer(req *http.Request, apiKey string) {
+	if apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+	}
+}
 
 func validateLoopbackURL(raw string) error {
 	u, err := url.Parse(raw)

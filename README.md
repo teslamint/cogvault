@@ -119,7 +119,8 @@ ready model. Cogvault validates Poppler, Tesseract, and `eng`/`kor`, then
 checks `<base_url>/models` before constructing the adapter; failures occur
 before ledger construction. The `openai` backend accepts `pdf`, `md`,
 `markdown`, and `txt` sources; text over `max_input_chars` fails instead of
-being truncated.
+being truncated. If the provider requires a key, set `api_key`; cogvault sends
+it as `Authorization: Bearer <api_key>`.
 
 ```yaml
 llm:
@@ -127,6 +128,7 @@ llm:
   model: qwen3.8:27b
   base_url: http://127.0.0.1:11434/v1
   max_input_chars: 1000000
+  # api_key: sk-local   # optional, only when the provider requires one
 ```
 
 Notes on paths: a leading `~/` is expanded; every other path must be absolute; a

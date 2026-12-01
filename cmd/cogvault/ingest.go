@@ -202,10 +202,10 @@ func newIngestAdapter(cmd *cobra.Command, cfg *config.Config) (llm.Adapter, erro
 		if err := extract.ValidatePrerequisites(ingestLookPath); err != nil {
 			return nil, err
 		}
-		if err := ingestCheckOpenAIReady(cmd.Context(), cfg.LLM.BaseURL, cfg.LLM.Model); err != nil {
+		if err := ingestCheckOpenAIReady(cmd.Context(), cfg.LLM.BaseURL, cfg.LLM.Model, cfg.LLM.APIKey); err != nil {
 			return nil, fmt.Errorf("openai readiness failed: %w", err)
 		}
-		return llm.NewOpenAI(cfg.LLM.BaseURL, cfg.LLM.Model, opts...), nil
+		return llm.NewOpenAI(cfg.LLM.BaseURL, cfg.LLM.Model, cfg.LLM.APIKey, opts...), nil
 	default:
 		binPath, err := ingestLookPath("claude")
 		if err != nil {
