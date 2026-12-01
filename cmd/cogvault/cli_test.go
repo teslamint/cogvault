@@ -1386,7 +1386,7 @@ func TestIngestOpenAIMissingPDFPrerequisiteFailsBeforeLedger(t *testing.T) {
 	originalLookup := ingestLookPath
 	originalReady := ingestCheckOpenAIReady
 	t.Cleanup(func() { ingestLookPath = originalLookup; ingestCheckOpenAIReady = originalReady })
-	ingestCheckOpenAIReady = func(context.Context, string, string) error { return nil }
+	ingestCheckOpenAIReady = func(context.Context, string, string, string) error { return nil }
 	ingestLookPath = func(name string) (string, error) {
 		if name == "pdfinfo" {
 			return "", errors.New("missing")
@@ -1412,7 +1412,7 @@ func TestIngestOpenAIReadinessFailsBeforeLedger(t *testing.T) {
 	originalReady := ingestCheckOpenAIReady
 	t.Cleanup(func() { ingestLookPath = originalLookup; ingestCheckOpenAIReady = originalReady })
 	ingestLookPath = func(name string) (string, error) { return "/fake/" + name, nil }
-	ingestCheckOpenAIReady = func(context.Context, string, string) error { return errors.New("provider unavailable") }
+	ingestCheckOpenAIReady = func(context.Context, string, string, string) error { return errors.New("provider unavailable") }
 	_, _, err := executeCommand("ingest", "--config", configPath)
 	if err == nil || !strings.Contains(err.Error(), "provider unavailable") {
 		t.Fatalf("expected readiness error, got %v", err)
@@ -1469,7 +1469,7 @@ func TestIngestOpenAIEachMissingPrerequisiteFailsBeforeLedger(t *testing.T) {
 				}
 				return "/fake/" + name, nil
 			}
-			ingestCheckOpenAIReady = func(context.Context, string, string) error { return nil }
+			ingestCheckOpenAIReady = func(context.Context, string, string, string) error { return nil }
 			_, _, err := executeCommand("ingest", "--config", configPath)
 			if err == nil || !strings.Contains(err.Error(), missing) {
 				t.Fatalf("expected %s prerequisite error, got %v", missing, err)
@@ -1488,12 +1488,36 @@ func TestIngestOpenAIReadyConstructsAfterPreflight(t *testing.T) {
 	t.Cleanup(func() { ingestLookPath, ingestCheckOpenAIReady = oldLookup, oldReady })
 	called := false
 	ingestLookPath = func(name string) (string, error) { return "/fake/" + name, nil }
-	ingestCheckOpenAIReady = func(context.Context, string, string) error { called = true; return nil }
+	ingestCheckOpenAIReady = func(context.Context, string, string, string) error { called = true; return nil }
 	if _, _, err := executeCommand("ingest", "--config", configPath); err != nil {
 		t.Fatalf("ready OpenAI ingest failed: %v", err)
 	}
 	if !called {
 		t.Fatal("OpenAI readiness was not checked before construction")
+	}
+}
+
+func TestIngestOpenAIPassesConfiguredAPIKey(t *testing.T) {
+	configPath, srcDir, wikiDir, dbPath := setupIngestVault(t)
+	writeOpenAIConfig(t, configPath, wikiDir, dbPath, srcDir)
+	f, err := os.OpenFile(configPath, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("  api_key: sk-local\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	oldLookup, oldReady := ingestLookPath, ingestCheckOpenAIReady
+	t.Cleanup(func() { ingestLookPath, ingestCheckOpenAIReady = oldLookup, oldReady })
+	var gotKey string
+	ingestLookPath = func(name string) (string, error) { return "/fake/" + name, nil }
+	ingestCheckOpenAIReady = func(_ context.Context, _, _, key string) error { gotKey = key; return nil }
+	if _, _, err := executeCommand("ingest", "--config", configPath); err != nil {
+		t.Fatalf("ingest with api_key failed: %v", err)
+	}
+	if gotKey != "sk-local" {
+		t.Fatalf("readiness api key=%q, want sk-local", gotKey)
 	}
 }
 
