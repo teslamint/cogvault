@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -124,11 +125,22 @@ func (o *OpenAI) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 			return nil, fmt.Errorf("llm.Digest %s: output reached max_tokens %d", req.SourcePath, openAIMaxTokens)
 		}
 		if page := strings.TrimSpace(stripFence(choice.Message.Content)); page != "" {
+			if cancellationNotice.MatchString(page) {
+				// Retrying the same request produced a page, so it costs no attempt.
+				return nil, fmt.Errorf("llm.Digest %s: model replied with a cancellation notice %q: %w", req.SourcePath, page, ErrTransient)
+			}
 			return &DigestResult{PageContent: page}, nil
 		}
 	}
 	return nil, fmt.Errorf("llm.Digest %s: no usable response choice", req.SourcePath)
 }
+
+// cancellationNotice matches a whole reply that only claims the generation was
+// cancelled, as observed from a local model: "(canceled by you mid-generation.
+// Sorry!)", "(cancelled by you mid-task.)", "(cancelled by you
+// mid-conversation.)", and "(cancelled)". A page that merely mentions it does
+// not match.
+var cancellationNotice = regexp.MustCompile(`(?i)^\(cancel{1,2}ed(?: by you mid-[a-z]+)?\.?(?: sorry!?)?\)$`)
 
 func CheckOpenAIReady(ctx context.Context, baseURL, model, apiKey string) error {
 	if err := validateLoopbackURL(baseURL); err != nil {

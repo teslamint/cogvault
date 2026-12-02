@@ -114,6 +114,37 @@ func TestOpenAIDigestTruncatedOutputPermanent(t *testing.T) {
 	}
 }
 
+// A small local model sometimes answers with a fake cancellation notice instead
+// of a page; the same request succeeds on a later try, so it must not consume
+// one of the bounded permanent attempts.
+func TestOpenAIDigestCancellationNoticeTransient(t *testing.T) {
+	for _, tc := range []struct {
+		content   string
+		transient bool
+	}{
+		{"(canceled by you mid-generation. Sorry!)\n", true},
+		{"(cancelled by you mid-task.)", true},
+		{"(cancelled by you mid-conversation.)", true},
+		{"(cancelled)", true},
+		{"```\n(Cancelled by you mid-task.)\n```", true},
+		{"---\ntitle: Notes\n---\n\n(cancelled by you mid-task.)", false},
+		{"The talk was (cancelled by you mid-task.) and resumed.", false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"finish_reason": "stop", "message": map[string]string{"content": tc.content}}}})
+			_, _ = w.Write(body)
+		}))
+		res, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourceText: "x"})
+		srv.Close()
+		if tc.transient && (err == nil || !errors.Is(err, ErrTransient)) {
+			t.Fatalf("content %q: res=%v err=%v; want transient error", tc.content, res, err)
+		}
+		if !tc.transient && err != nil {
+			t.Fatalf("content %q: err=%v; want page returned unchanged", tc.content, err)
+		}
+	}
+}
+
 func TestOpenAIHTTPClassification(t *testing.T) {
 	for _, tc := range []struct {
 		code      int
