@@ -196,6 +196,8 @@ later (0001). Rejected:
 - `wiki_dir`, `db_path`, or any `sources[].path` not absolute after expansion.
 - A source that contains, is contained by, or equals `wiki_dir` (overlap).
 - `db_path` inside `wiki_dir`.
+- `wiki_dir` equal to `<dir(db_path)>/rejected-replies` (where ingest saves
+  rejected replies, §10.1).
 - `db_path` that is a directory-like path.
 - `adapter` outside the allowed list; `llm.backend` outside
   `claudecode`/`ollama`/`openai`. For `openai`: a missing or non-loopback
@@ -1915,8 +1917,10 @@ scan source dir (top level only, Lstat: skip dirs/symlinks)
     is reverted before this check is not detected for path inputs (PDF, any
     file the model reads itself); Claude-path markdown is also checked exactly
     when ingest reads its frontmatter
-  → validate page frontmatter from bytes (non-empty map + title); a rejected reply
-    is saved as-is to `<dir(db_path)>/rejected-replies/<slug>-<hash12>.md` (0600,
+  → validate page frontmatter from bytes (non-empty map + title); for a rejected
+    page the backend's unmodified reply (HTTP response body or CLI stdout) is saved
+    to `<dir(db_path)>/rejected-replies/<slug>-<hash12>-<path8>.raw`, where
+    `<path8>` is the first 8 hex digits of the SHA-256 of the source path (0600,
     overwritten per retry, never in the wiki); a save error is only logged
   → set `ingested_at` to the run's local date (YYYY-MM-DD), replacing any model value
   → drop model `archive_capture_ids`/`archive_object_id`; set them from the archive

@@ -111,7 +111,7 @@ func (o *Ollama) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 		return nil, fmt.Errorf("llm.Digest %s: empty response", req.SourcePath)
 	}
 
-	return &DigestResult{PageContent: page}, nil
+	return &DigestResult{PageContent: page, Raw: respBody}, nil
 }
 
 var _ Adapter = (*Ollama)(nil)

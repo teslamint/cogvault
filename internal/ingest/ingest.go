@@ -452,7 +452,7 @@ func (r *Runner) digestOne(parent context.Context, entry scanEntry, hash, schema
 	}
 	fm, title, body, err := checkPage(res.PageContent)
 	if err != nil {
-		r.saveRejectedReply(slug, hash, res.PageContent)
+		r.saveRejectedReply(entry.absPath, slug, hash, res.Raw)
 		r.recordFailure(entry, hash, origin, prev, report, "validate: "+err.Error(), classPermanent)
 		return
 	}
@@ -810,19 +810,25 @@ func (r *Runner) readSchema() (string, error) {
 	return string(data), nil
 }
 
-// saveRejectedReply keeps the reply that failed page validation in
-// <dir(db_path)>/rejected-replies/<slug>-<hash12>.md, outside the wiki, so a
-// later look can tell why the model's output was rejected; the ledger keeps
-// only the error text. One file per source content, overwritten on each retry.
+// saveRejectedReply keeps the backend's unmodified reply for a page that failed
+// validation in <dir(db_path)>/rejected-replies/<slug>-<hash12>-<path8>.raw,
+// outside the wiki, so a later look can tell why the model's output was
+// rejected; the ledger keeps only the error text. path8 separates two sources
+// with the same name and content. One file per source path and content,
+// overwritten on each retry. A backend that keeps no raw reply saves nothing.
 // A save failure is logged and never changes the item's classification.
-func (r *Runner) saveRejectedReply(slug, hash, content string) {
-	dir := filepath.Join(filepath.Dir(r.dbPath), "rejected-replies")
+func (r *Runner) saveRejectedReply(sourcePath, slug, hash string, raw []byte) {
+	if len(raw) == 0 {
+		return
+	}
+	dir := config.RejectedRepliesDir(r.dbPath)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		slog.Warn("ingest: could not save rejected reply", "source_hash_prefix", hash[:12], "error", err)
 		return
 	}
-	path := filepath.Join(dir, slug+"-"+hash[:12]+".md")
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+	pathID := fmt.Sprintf("%x", sha256.Sum256([]byte(sourcePath)))[:8]
+	path := filepath.Join(dir, slug+"-"+hash[:12]+"-"+pathID+".raw")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		slog.Warn("ingest: could not save rejected reply", "source_hash_prefix", hash[:12], "error", err)
 	}
 }

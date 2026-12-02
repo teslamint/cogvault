@@ -1,9 +1,14 @@
 package ingest
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1202,26 +1207,35 @@ func TestRunUnparsableFrontmatterPermanentNoWrite(t *testing.T) {
 }
 
 // A rejected reply is kept outside the wiki so a later look can tell why the
-// model's output failed; the ledger keeps only the error text.
-func TestRunValidationFailureSavesRejectedReply(t *testing.T) {
-	reply := "plain text, no frontmatter, no title"
-	m := &mockLLM{fn: func(req llm.DigestRequest) (*llm.DigestResult, error) {
-		return &llm.DigestResult{PageContent: reply}, nil
-	}}
-	h := newHarness(t, []string{"md"}, m)
+// model's output failed; the ledger keeps only the error text. The real openai
+// adapter strips the fence and drops the HTTP envelope before validation, so
+// the saved file must hold the response body byte-for-byte, not PageContent.
+func TestRunValidationFailureSavesRawOpenAIReply(t *testing.T) {
+	raw := []byte(`{"choices":[{"finish_reason":"stop","message":{"content":"preamble\n` + "```yaml" + `\ntitle missing\n` + "```" + `\n"}}],"usage":{"completion_tokens":9}}`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(raw)
+	}))
+	defer srv.Close()
+	h := newHarnessWith(t, []string{"md"}, okLLM(), func(c *config.Config) { c.LLM.MaxInputChars = 100 })
+	h.runner.llm = llm.NewOpenAI(srv.URL, "m", "")
 	src := h.write(t, "a.md", "one")
 
-	if _, err := h.runner.Run(context.Background(), RunOptions{Origin: "scheduled"}); err != nil {
+	rep, err := h.runner.Run(context.Background(), RunOptions{Origin: "scheduled"})
+	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
+	if rep.Failed != 1 {
+		t.Fatalf("counts = %+v, want failed=1", rep)
+	}
 	hash := contentHash([]byte("one"))
-	saved := filepath.Join(filepath.Dir(h.dbPath), "rejected-replies", slugFor(src, hash)+"-"+hash[:12]+".md")
+	pathID := fmt.Sprintf("%x", sha256.Sum256([]byte(src)))[:8]
+	saved := filepath.Join(filepath.Dir(h.dbPath), "rejected-replies", slugFor(src, hash)+"-"+hash[:12]+"-"+pathID+".raw")
 	got, err := os.ReadFile(saved)
 	if err != nil {
 		t.Fatalf("rejected reply not saved: %v", err)
 	}
-	if string(got) != reply {
-		t.Fatalf("saved = %q, want %q", got, reply)
+	if !bytes.Equal(got, raw) {
+		t.Fatalf("saved = %q, want response body %q", got, raw)
 	}
 	if info, err := os.Stat(saved); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("saved mode = %v err=%v, want 0600", info.Mode().Perm(), err)

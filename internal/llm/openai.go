@@ -129,7 +129,7 @@ func (o *OpenAI) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 				// Retrying the same request produced a page, so it costs no attempt.
 				return nil, fmt.Errorf("llm.Digest %s: model replied with a cancellation notice %q: %w", req.SourcePath, notice, ErrTransient)
 			}
-			return &DigestResult{PageContent: page}, nil
+			return &DigestResult{PageContent: page, Raw: respBody}, nil
 		}
 	}
 	return nil, fmt.Errorf("llm.Digest %s: no usable response choice", req.SourcePath)
