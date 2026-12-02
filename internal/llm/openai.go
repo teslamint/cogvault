@@ -126,7 +126,7 @@ func (o *OpenAI) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 			// Deterministic for the same input and cap, so it must consume an attempt.
 			return nil, fmt.Errorf("llm.Digest %s: output reached max_tokens %d", req.SourcePath, openAIMaxTokens)
 		}
-		if page := strings.TrimSpace(stripFence(choice.Message.Content)); page != "" {
+		if page := stripFence(choice.Message.Content); page != "" {
 			if notice, ok := cancellationReply(page); ok {
 				// Retrying the same request produced a page, so it costs no attempt.
 				return nil, fmt.Errorf("llm.Digest %s: model replied with a cancellation notice %q: %w", req.SourcePath, notice, ErrTransient)

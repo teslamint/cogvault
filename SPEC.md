@@ -1922,7 +1922,9 @@ scan source dir (top level only, Lstat: skip dirs/symlinks)
     not start with `---`, text before the first code fence line is dropped with
     that line, and the closing fence is found as in the adapters: a fence line
     has at most three leading spaces and no leading tab, for the opening fence
-    too; a fence with an info string opens an
+    too (the adapters judge a reply's first line with its indentation, and keep
+    an indented ``` first line as is, so it is rejected, not unwrapped); a fence
+    with an info string opens an
     inner block that only a bare fence at least as long closes, and a bare
     fence shorter than the opener is content; then, as a heuristic for model
     replies (not CommonMark), an odd number of the other bare fences means the

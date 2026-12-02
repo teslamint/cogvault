@@ -309,13 +309,28 @@ func lastResultEvent(events []resultEvent) (resultEvent, bool) {
 // stripFence removes one optional leading fence line (``` or ```<lang>) and
 // the fence that closes it, with any text after it (FenceBody); the CLI and
 // local models wrap output inconsistently (U1 spike, 2026-12-03 replies).
+// Only blank lines are removed before the fence check, so an indented first
+// line is judged with its indentation. An indented ``` first line is indented
+// code, not an envelope; it is returned with that indentation, so ingest does
+// not take it for an envelope either. Any other reply is trimmed.
 func stripFence(s string) string {
-	s = strings.TrimSpace(s)
-	lines := strings.Split(s, "\n")
-	if len(lines) < 2 || !IsFence(lines[0]) {
-		return s
+	lines := strings.Split(strings.TrimRight(s, " \t\r\n"), "\n")
+	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
 	}
-	return strings.TrimSpace(strings.Join(FenceBody(lines[0], lines[1:]), "\n"))
+	if len(lines) == 0 {
+		return ""
+	}
+	if IsFence(lines[0]) {
+		if len(lines) < 2 {
+			return strings.TrimSpace(lines[0])
+		}
+		return strings.TrimSpace(strings.Join(FenceBody(lines[0], lines[1:]), "\n"))
+	}
+	if strings.HasPrefix(strings.TrimSpace(lines[0]), "```") {
+		return strings.Join(lines, "\n")
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
 // FenceBody returns the lines inside a fenced block that opens with opener,
