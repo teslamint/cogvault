@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -452,6 +453,7 @@ func (r *Runner) digestOne(parent context.Context, entry scanEntry, hash, schema
 	}
 	fm, title, body, err := checkPage(res.PageContent)
 	if err != nil {
+		r.saveRejectedReply(entry.absPath, slug, hash, res.Raw)
 		r.recordFailure(entry, hash, origin, prev, report, "validate: "+err.Error(), classPermanent)
 		return
 	}
@@ -541,11 +543,13 @@ func (r *Runner) digestOne(parent context.Context, entry scanEntry, hash, schema
 		slog.Info("ingest: unlinked targets missing from wiki", "page", page, "count", len(dropped))
 	}
 	if !validUsageTermsRecord(source) || !validUsageTermsRecord(fm) {
+		r.saveRejectedReply(entry.absPath, slug, hash, res.Raw)
 		r.recordFailure(entry, hash, origin, prev, report, "validate: malformed usage terms record", classPermanent)
 		return
 	}
 	saved, err := terms.Encode(fm, body)
 	if err != nil {
+		r.saveRejectedReply(entry.absPath, slug, hash, res.Raw)
 		r.recordFailure(entry, hash, origin, prev, report, "validate: usage terms normalization: "+err.Error(), classPermanent)
 		return
 	}
@@ -807,6 +811,129 @@ func (r *Runner) readSchema() (string, error) {
 		return "", fmt.Errorf("ingest.Run: %w", err)
 	}
 	return string(data), nil
+}
+
+// saveRejectedReply keeps the backend's unmodified reply for a page that failed
+// validation in <dir(db_path)>/rejected-replies/<slug>-<hash12>-<path8>.raw,
+// outside the wiki, so a later look can tell why the model's output was
+// rejected; the ledger keeps only the error text. path8 separates two sources
+// with the same name and content. One file per source path and content,
+// replaced on each retry. A backend that keeps no raw reply saves nothing.
+// A save failure is logged and never changes the item's classification.
+func (r *Runner) saveRejectedReply(sourcePath, slug, hash string, raw []byte) {
+	if len(raw) == 0 {
+		return
+	}
+	pathID := fmt.Sprintf("%x", sha256.Sum256([]byte(sourcePath)))[:8]
+	name := slug + "-" + hash[:12] + "-" + pathID + ".raw"
+	if err := writePrivateFile(config.RejectedRepliesDir(r.dbPath), name, raw, r.cfg.WikiDir); err != nil {
+		slog.Warn("ingest: could not save rejected reply", "source_hash_prefix", hash[:12], "error", err)
+	}
+}
+
+// writePrivateFile replaces dir/name with data and never follows a symlink at
+// either path. dir is created 0700 when missing and is refused unless it is a
+// real directory owned by this user with no group or world bits. The data goes
+// to a new 0600 temporary file that is renamed over name, so a symlink at name
+// is replaced, not written through, and an older file's looser mode is not
+// kept. Nothing is written when dir resolves to notWithin or a directory under
+// it, however either path is reached through symlinks.
+func writePrivateFile(dir, name string, data []byte, notWithin string) error {
+	var forbidden unix.Stat_t
+	if err := unix.Stat(notWithin, &forbidden); err != nil {
+		return fmt.Errorf("stat %s: %w", notWithin, err)
+	}
+	parent, err := unix.Open(filepath.Dir(dir), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", filepath.Dir(dir), err)
+	}
+	defer unix.Close(parent)
+	// Checked before Mkdirat, so a parent that resolves into the wiki gets no
+	// new directory there either.
+	if inside, err := dirWithin(parent, forbidden); err != nil || inside {
+		return refuseWithin(filepath.Dir(dir), notWithin, err)
+	}
+	base := filepath.Base(dir)
+	if err := unix.Mkdirat(parent, base, 0o700); err != nil && !errors.Is(err, unix.EEXIST) {
+		return fmt.Errorf("create %s: %w", dir, err)
+	}
+	dirfd, err := unix.Openat(parent, base, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", dir, err)
+	}
+	defer unix.Close(dirfd)
+	// The parent is outside, so only dir itself can still be the wiki root.
+	if inside, err := dirWithin(dirfd, forbidden); err != nil || inside {
+		return refuseWithin(dir, notWithin, err)
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(dirfd, &st); err != nil {
+		return fmt.Errorf("stat %s: %w", dir, err)
+	}
+	if int(st.Uid) != os.Geteuid() || st.Mode&0o077 != 0 {
+		return fmt.Errorf("%s must be a directory owned by uid %d with no group or world access; found uid %d mode %o", dir, os.Geteuid(), st.Uid, st.Mode&0o777)
+	}
+	// Short and independent of name: a 220-byte slug already gives a 246-byte
+	// name, and the 255-byte file-name limit leaves no room to extend it.
+	tmp := ".tmp-" + rand.Text()
+	fd, err := unix.Openat(dirfd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return fmt.Errorf("create temporary file in %s: %w", dir, err)
+	}
+	f := os.NewFile(uintptr(fd), filepath.Join(dir, tmp))
+	_, werr := f.Write(data)
+	if err := errors.Join(werr, f.Close()); err != nil {
+		_ = unix.Unlinkat(dirfd, tmp, 0)
+		return fmt.Errorf("write %s: %w", filepath.Join(dir, tmp), err)
+	}
+	if err := unix.Renameat(dirfd, tmp, dirfd, name); err != nil {
+		_ = unix.Unlinkat(dirfd, tmp, 0)
+		return fmt.Errorf("rename into %s: %w", filepath.Join(dir, name), err)
+	}
+	return nil
+}
+
+func refuseWithin(dir, notWithin string, err error) error {
+	if err != nil {
+		return fmt.Errorf("check %s against %s: %w", dir, notWithin, err)
+	}
+	return fmt.Errorf("%s resolves inside %s", dir, notWithin)
+}
+
+// dirWithin reports whether the directory open at fd is target or lies under
+// it, by walking ".." to the root and comparing device and inode. Unlike a
+// path comparison, this sees through symlinks and case-insensitive names.
+func dirWithin(fd int, target unix.Stat_t) (bool, error) {
+	cur, err := unix.Dup(fd)
+	if err != nil {
+		return false, err
+	}
+	for {
+		var st unix.Stat_t
+		if err := unix.Fstat(cur, &st); err != nil {
+			unix.Close(cur)
+			return false, err
+		}
+		if st.Dev == target.Dev && st.Ino == target.Ino {
+			unix.Close(cur)
+			return true, nil
+		}
+		up, err := unix.Openat(cur, "..", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		unix.Close(cur)
+		if err != nil {
+			return false, err
+		}
+		var ust unix.Stat_t
+		if err := unix.Fstat(up, &ust); err != nil {
+			unix.Close(up)
+			return false, err
+		}
+		if ust.Dev == st.Dev && ust.Ino == st.Ino {
+			unix.Close(up)
+			return false, nil
+		}
+		cur = up
+	}
 }
 func attemptsOf(prev *ledgerRow) int {
 	if prev == nil {

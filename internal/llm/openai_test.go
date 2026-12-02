@@ -127,6 +127,8 @@ func TestOpenAIDigestCancellationNoticeTransient(t *testing.T) {
 		{"(cancelled by you mid-conversation.)", true},
 		{"(cancelled)", true},
 		{"```\n(Cancelled by you mid-task.)\n```", true},
+		// Observed 2026-12-02: an echoed instruction paragraph, then the notice.
+		{"(You are acting as the `wiki_write` tool. You must output ONLY the complete markdown file content for a valid wiki page,\n\n(cancelled by you mid-task)", true},
 		{"---\ntitle: Notes\n---\n\n(cancelled by you mid-task.)", false},
 		{"The talk was (cancelled by you mid-task.) and resumed.", false},
 	} {
@@ -142,6 +144,24 @@ func TestOpenAIDigestCancellationNoticeTransient(t *testing.T) {
 		if !tc.transient && err != nil {
 			t.Fatalf("content %q: err=%v; want page returned unchanged", tc.content, err)
 		}
+	}
+}
+
+// The echoed paragraph can be long; the error (stored as the ledger's
+// last_error) must quote only the notice line.
+func TestOpenAIDigestCancellationErrorQuotesOnlyNotice(t *testing.T) {
+	echo := strings.Repeat("You are acting as the wiki_write tool. ", 200)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"finish_reason": "stop", "message": map[string]string{"content": echo + "\n\n(cancelled by you mid-task)"}}}})
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+	_, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourcePath: "/x.pdf", SourceText: "x"})
+	if err == nil || !errors.Is(err, ErrTransient) {
+		t.Fatalf("err=%v; want transient", err)
+	}
+	if strings.Contains(err.Error(), "wiki_write") || !strings.Contains(err.Error(), `"(cancelled by you mid-task)"`) {
+		t.Fatalf("err=%q; want only the notice line quoted", err)
 	}
 }
 

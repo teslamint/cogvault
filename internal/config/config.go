@@ -288,6 +288,12 @@ func (c *Config) SchemaPath() string {
 	return "_schema.md"
 }
 
+// RejectedRepliesDir is where ingest saves backend replies that failed page
+// validation: a sibling of the database, so never inside the wiki.
+func RejectedRepliesDir(dbPath string) string {
+	return filepath.Join(filepath.Dir(filepath.Clean(dbPath)), "rejected-replies")
+}
+
 func (c *Config) validate() error {
 	if hasUnexpandedTilde(c.WikiDir) {
 		return fmt.Errorf("wiki_dir: cannot expand \"~\": home directory not available")
@@ -325,6 +331,9 @@ func (c *Config) validate() error {
 		if adapter.HasPathPrefix(cleanSrc, cleanWiki) || adapter.HasPathPrefix(cleanWiki, cleanSrc) {
 			return fmt.Errorf("%s: must not overlap wiki_dir; expected a path that is neither equal to, inside, nor containing the wiki root", field)
 		}
+	}
+	if rejected := RejectedRepliesDir(cleanedDB); cleanWiki == rejected {
+		return fmt.Errorf("wiki_dir: must not equal %s, where ingest saves rejected replies", rejected)
 	}
 	for i, e := range c.Exclude {
 		if err := validatePath(fmt.Sprintf("exclude[%d]", i), e); err != nil {

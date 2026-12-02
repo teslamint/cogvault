@@ -656,6 +656,16 @@ func TestOpenAIConfigRejectsUnsupportedSource(t *testing.T) {
 	}
 }
 
+// Ingest saves rejected replies in <dir(db_path)>/rejected-replies; a wiki
+// rooted there would let them reach the wiki and overwrite wiki files.
+func TestConfigRejectsWikiAtRejectedRepliesDir(t *testing.T) {
+	p := writeConfigFile(t, "wiki_dir: /state/rejected-replies\ndb_path: /state/db.db\nsources:\n  - path: /data/src\n    types: [pdf]\n")
+	_, err := Load(p)
+	if err == nil || !strings.Contains(err.Error(), "wiki_dir") || !strings.Contains(err.Error(), "rejected replies") {
+		t.Fatalf("err=%v", err)
+	}
+}
+
 func TestOpenAIConfigAPIKeyOnlyForOpenAI(t *testing.T) {
 	base := "wiki_dir: /data/wiki\ndb_path: /state/db.db\nsources:\n  - path: /data/src\n    types: [pdf]\nllm:\n"
 	cfg, err := Load(writeConfigFile(t, base+"  backend: openai\n  model: m\n  base_url: http://localhost:8888/v1\n  max_input_chars: 100\n  api_key: sk-local\n"))

@@ -196,6 +196,8 @@ later (0001). Rejected:
 - `wiki_dir`, `db_path`, or any `sources[].path` not absolute after expansion.
 - A source that contains, is contained by, or equals `wiki_dir` (overlap).
 - `db_path` inside `wiki_dir`.
+- `wiki_dir` equal to `<dir(db_path)>/rejected-replies` (where ingest saves
+  rejected replies, §10.1).
 - `db_path` that is a directory-like path.
 - `adapter` outside the allowed list; `llm.backend` outside
   `claudecode`/`ollama`/`openai`. For `openai`: a missing or non-loopback
@@ -246,7 +248,7 @@ Per-file failures are classified; the run always continues past them (§10.3).
 
 | Class | Examples | Attempt cost |
 |------|------|------|
-| transient | quota/rate limit, timeout, CLI transport, generic API/CLI failure, `error_during_execution`, an `openai` reply that is only a cancellation notice | **none** — retries on later runs |
+| transient | quota/rate limit, timeout, CLI transport, generic API/CLI failure, `error_during_execution`, an `openai` reply without frontmatter whose last line is a cancellation notice | **none** — retries on later runs |
 | permanent | malformed LLM output, schema-invalid page | consumes one attempt (bounded at 3) |
 | infra | storage write / index add / ledger write failure | **none** — local infra, not the file |
 | refused | anchored provider policy/AUP refusal | **none** — terminal under the same model and content hash |
@@ -1915,7 +1917,18 @@ scan source dir (top level only, Lstat: skip dirs/symlinks)
     is reverted before this check is not detected for path inputs (PDF, any
     file the model reads itself); Claude-path markdown is also checked exactly
     when ingest reads its frontmatter
-  → validate page frontmatter from bytes (non-empty map + title)
+  → validate page frontmatter from bytes (non-empty map + title); for a page
+    rejected by validation (here, or by the usage-terms checks before the write)
+    the backend's unmodified reply (HTTP response body or CLI stdout) is saved
+    to `<dir(db_path)>/rejected-replies/<slug>-<hash12>-<path8>.raw`, where
+    `<path8>` is the first 8 hex digits of the SHA-256 of the source path. The
+    directory is created 0700 and must be a real directory owned by the user with
+    no group or world access, and nothing is saved, or created, when the
+    directory or its parent resolves to `wiki_dir` or a directory under it,
+    including through symlinks (compared by device and inode). The reply is
+    written to a new 0600 temporary file renamed over the name, so a retry
+    replaces the file and a symlink there is never written through. A save error
+    is only logged and never changes the item's failure class
   → set `ingested_at` to the run's local date (YYYY-MM-DD), replacing any model value
   → drop model `archive_capture_ids`/`archive_object_id`; set them from the archive
     capture map only when its object ID matches these bytes (§9.16, experimental)

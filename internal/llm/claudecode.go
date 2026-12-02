@@ -157,7 +157,7 @@ func (c *ClaudeCode) digest(ctx context.Context, req DigestRequest) (*DigestResu
 	if err != nil {
 		return nil, err
 	}
-	return &DigestResult{PageContent: page}, nil
+	return &DigestResult{PageContent: page, Raw: stdout.Bytes()}, nil
 }
 
 type resultEvent struct {

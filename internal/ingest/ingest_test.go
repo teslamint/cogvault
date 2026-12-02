@@ -1,9 +1,15 @@
 package ingest
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1198,6 +1204,230 @@ func TestRunUnparsableFrontmatterPermanentNoWrite(t *testing.T) {
 	// nothing written under the wiki root sources dir
 	if entries, err := os.ReadDir(filepath.Join(h.wikiDir, "sources")); err == nil && len(entries) > 0 {
 		t.Fatalf("wiki sources not empty: %v", entries)
+	}
+}
+
+// rejectedReplyRun runs the real openai adapter and the real ingest against a
+// reply that fails validation. prepare may set up the rejected-replies
+// directory first. It returns the response body and the path the reply is
+// saved to.
+func rejectedReplyRun(t *testing.T, prepare func(dir, saved string)) (raw []byte, saved string) {
+	return rejectedReplyRunNamed(t, "a.md", "preamble\n```yaml\ntitle missing\n```\n", prepare)
+}
+
+// rejectedReplyRunNamed is rejectedReplyRun with the source name and the
+// model's message content chosen by the caller.
+func rejectedReplyRunNamed(t *testing.T, sourceName, content string, prepare func(dir, saved string)) (raw []byte, saved string) {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"choices": []map[string]any{{"finish_reason": "stop", "message": map[string]string{"content": content}}}, "usage": map[string]int{"completion_tokens": 9}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(raw)
+	}))
+	t.Cleanup(srv.Close)
+	h := newHarnessWith(t, []string{"md"}, okLLM(), func(c *config.Config) { c.LLM.MaxInputChars = 100 })
+	h.runner.llm = llm.NewOpenAI(srv.URL, "m", "")
+	src := h.write(t, sourceName, "one")
+	hash := contentHash([]byte("one"))
+	pathID := fmt.Sprintf("%x", sha256.Sum256([]byte(src)))[:8]
+	dir := filepath.Join(filepath.Dir(h.dbPath), "rejected-replies")
+	saved = filepath.Join(dir, slugFor(src, hash)+"-"+hash[:12]+"-"+pathID+".raw")
+	if prepare != nil {
+		prepare(dir, saved)
+	}
+	rep, err := h.runner.Run(context.Background(), RunOptions{Origin: "scheduled"})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if rep.Failed != 1 {
+		t.Fatalf("counts = %+v, want failed=1", rep)
+	}
+	return raw, saved
+}
+
+func mustSaved(t *testing.T, saved string, raw []byte) {
+	t.Helper()
+	info, err := os.Lstat(saved)
+	if err != nil {
+		t.Fatalf("rejected reply not saved: %v", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		t.Fatalf("saved mode = %v, want regular 0600", info.Mode())
+	}
+	if got, _ := os.ReadFile(saved); !bytes.Equal(got, raw) {
+		t.Fatalf("saved = %q, want response body %q", got, raw)
+	}
+}
+
+// A rejected reply is kept outside the wiki so a later look can tell why the
+// model's output failed; the ledger keeps only the error text. The real openai
+// adapter strips the fence and drops the HTTP envelope before validation, so
+// the saved file must hold the response body byte-for-byte, not PageContent.
+func TestRunValidationFailureSavesRawOpenAIReply(t *testing.T) {
+	raw, saved := rejectedReplyRun(t, nil)
+	mustSaved(t, saved, raw)
+	if info, err := os.Stat(filepath.Dir(saved)); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("dir mode = %v err=%v, want 0700", info.Mode().Perm(), err)
+	}
+}
+
+// slugFor caps a slug at 220 bytes, which makes a 246-byte final name; the
+// temporary file must still fit the 255-byte file-name limit.
+func TestRunRejectedReplySavedForLongestSlug(t *testing.T) {
+	raw, saved := rejectedReplyRunNamed(t, strings.Repeat("a", 240)+".md", "preamble\n```yaml\ntitle missing\n```\n", nil)
+	if n := len(filepath.Base(saved)); n != 246 {
+		t.Fatalf("final name length = %d, want 246 (220-byte slug)", n)
+	}
+	mustSaved(t, saved, raw)
+}
+
+// A page that passes checkPage can still be rejected later for a malformed
+// usage_terms record; that reply is kept too.
+func TestRunRejectedReplySavedForMalformedUsageTerms(t *testing.T) {
+	raw, saved := rejectedReplyRunNamed(t, "a.md", "---\ntitle: T\ntype: source\nusage_terms: unknown\n---\n\nbody\n", nil)
+	mustSaved(t, saved, raw)
+}
+
+func TestRunRejectedReplyReplacesSymlinkWithoutWritingThrough(t *testing.T) {
+	victim := filepath.Join(t.TempDir(), "victim")
+	raw, saved := rejectedReplyRun(t, func(dir, saved string) {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(victim, []byte("keep"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(victim, saved); err != nil {
+			t.Fatal(err)
+		}
+	})
+	mustSaved(t, saved, raw)
+	if got, _ := os.ReadFile(victim); string(got) != "keep" {
+		t.Fatalf("symlink target = %q, want unchanged", got)
+	}
+	if info, _ := os.Stat(victim); info.Mode().Perm() != 0o644 {
+		t.Fatalf("symlink target mode = %v, want unchanged 0644", info.Mode().Perm())
+	}
+}
+
+func TestRunRejectedReplyReplacesLooseFile(t *testing.T) {
+	raw, saved := rejectedReplyRun(t, func(dir, saved string) {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(saved, []byte("old"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(saved, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	mustSaved(t, saved, raw)
+}
+
+func TestRunRejectedReplyRefusesLooseOrSymlinkedDir(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		prepare func(t *testing.T, dir string) (checkEmpty string)
+	}{
+		{"group-readable dir", func(t *testing.T, dir string) string {
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		}},
+		{"symlinked dir", func(t *testing.T, dir string) string {
+			// A private decoy, so only the symlink check can refuse it.
+			other := t.TempDir()
+			if err := os.Chmod(other, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(other, dir); err != nil {
+				t.Fatal(err)
+			}
+			return other
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var checkEmpty string
+			rejectedReplyRun(t, func(dir, saved string) { checkEmpty = tc.prepare(t, dir) })
+			if entries, err := os.ReadDir(checkEmpty); err != nil || len(entries) != 0 {
+				t.Fatalf("entries = %v err=%v, want nothing written", entries, err)
+			}
+		})
+	}
+}
+
+// SPEC §10.1 keeps rejected replies out of the wiki. A path check cannot see a
+// symlink, so the save must refuse a destination that resolves into the wiki,
+// and create nothing there.
+func TestWritePrivateFileRefusesDestinationInsideWiki(t *testing.T) {
+	private := func(t *testing.T, p string) {
+		t.Helper()
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("state parent is an alias into the wiki", func(t *testing.T) {
+		root := t.TempDir()
+		wiki := filepath.Join(root, "wiki")
+		private(t, filepath.Join(wiki, "state"))
+		alias := filepath.Join(root, "state-alias")
+		if err := os.Symlink(filepath.Join(wiki, "state"), alias); err != nil {
+			t.Fatal(err)
+		}
+		err := writePrivateFile(filepath.Join(alias, "rejected-replies"), "r.raw", []byte("x"), wiki)
+		if err == nil || !strings.Contains(err.Error(), "inside") {
+			t.Fatalf("err = %v, want refusal", err)
+		}
+		if entries, _ := os.ReadDir(filepath.Join(wiki, "state")); len(entries) != 0 {
+			t.Fatalf("wiki gained %v, want nothing created", entries)
+		}
+	})
+	t.Run("wiki is an alias to rejected-replies", func(t *testing.T) {
+		root := t.TempDir()
+		rejected := filepath.Join(root, "state", "rejected-replies")
+		private(t, rejected)
+		wikiAlias := filepath.Join(root, "wiki")
+		if err := os.Symlink(rejected, wikiAlias); err != nil {
+			t.Fatal(err)
+		}
+		err := writePrivateFile(rejected, "r.raw", []byte("x"), wikiAlias)
+		if err == nil || !strings.Contains(err.Error(), "inside") {
+			t.Fatalf("err = %v, want refusal", err)
+		}
+		if entries, _ := os.ReadDir(rejected); len(entries) != 0 {
+			t.Fatalf("rejected-replies gained %v, want nothing written", entries)
+		}
+	})
+	t.Run("unrelated wiki still saves", func(t *testing.T) {
+		root := t.TempDir()
+		private(t, filepath.Join(root, "state"))
+		private(t, filepath.Join(root, "wiki"))
+		dir := filepath.Join(root, "state", "rejected-replies")
+		if err := writePrivateFile(dir, "r.raw", []byte("x"), filepath.Join(root, "wiki")); err != nil {
+			t.Fatal(err)
+		}
+		mustSaved(t, filepath.Join(dir, "r.raw"), []byte("x"))
+	})
+}
+
+func TestRunValidPageSavesNoRejectedReply(t *testing.T) {
+	h := newHarness(t, []string{"md"}, okLLM())
+	h.write(t, "a.md", "one")
+	if _, err := h.runner.Run(context.Background(), RunOptions{Origin: "scheduled"}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(h.dbPath), "rejected-replies")); !os.IsNotExist(err) {
+		t.Fatalf("rejected-replies exists after a valid page: err=%v", err)
 	}
 }
 
