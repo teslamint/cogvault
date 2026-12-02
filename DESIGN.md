@@ -257,7 +257,11 @@ local reasoning model (Strata `iq3_s`) generated up to 40,000 tokens without a
 page, past both Strata's 300 s gateway wall (HTTP 502, transient) and the digest
 budget. `finish_reason: "length"` is permanent, because the same input and cap
 truncate again. HTTP classification matches `ollama`, plus an unloaded-model
-4xx message is transient. A configured `llm.api_key` is sent as
+4xx message is transient. In both backends a failure while reading the
+response body (for example the digest deadline expiring after the headers, while
+a slow model is still generating) is transient. A reply with no usable choice is
+permanent, and its body is returned with the error so ingest can save it as a
+rejected reply. A configured `llm.api_key` is sent as
 `Authorization: Bearer <api_key>` on both the `/models` readiness check and the
 digest request; without it, neither request carries an `Authorization` header.
 A reply (after fence stripping) without frontmatter whose last line only says

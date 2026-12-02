@@ -87,7 +87,9 @@ func (o *OpenAI) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 	defer resp.Body.Close()
 	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, openAIResponseCap+1))
 	if readErr != nil {
-		return nil, fmt.Errorf("llm.Digest %s: read response: %w", req.SourcePath, readErr)
+		// The deadline can expire after the headers, while the body is still
+		// being generated; like a transport error, that is worth retrying.
+		return nil, fmt.Errorf("llm.Digest %s: read response: %w: %w", req.SourcePath, readErr, ErrTransient)
 	}
 	if len(respBody) > openAIResponseCap {
 		return nil, fmt.Errorf("llm.Digest %s: response exceeds %d bytes", req.SourcePath, openAIResponseCap)
@@ -132,7 +134,8 @@ func (o *OpenAI) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 			return &DigestResult{PageContent: page, Raw: respBody}, nil
 		}
 	}
-	return nil, fmt.Errorf("llm.Digest %s: no usable response choice", req.SourcePath)
+	// Permanent, but the body goes back with the error so ingest can save it.
+	return &DigestResult{Raw: respBody}, fmt.Errorf("llm.Digest %s: no usable response choice", req.SourcePath)
 }
 
 // cancellationNotice matches a line that only claims the generation was

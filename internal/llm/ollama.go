@@ -96,7 +96,7 @@ func (o *Ollama) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 	if err != nil {
-		return nil, fmt.Errorf("llm.Digest %s: read response: %w", req.SourcePath, err)
+		return nil, fmt.Errorf("llm.Digest %s: read response: %w: %w", req.SourcePath, err, ErrTransient)
 	}
 
 	var result struct {

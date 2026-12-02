@@ -248,7 +248,7 @@ Per-file failures are classified; the run always continues past them (§10.3).
 
 | Class | Examples | Attempt cost |
 |------|------|------|
-| transient | quota/rate limit, timeout, CLI transport, generic API/CLI failure, `error_during_execution`, an `openai` reply without frontmatter whose last line is a cancellation notice | **none** — retries on later runs |
+| transient | quota/rate limit, timeout (including a deadline that expires while an HTTP response body is read), CLI transport, generic API/CLI failure, `error_during_execution`, an `openai` reply without frontmatter whose last line is a cancellation notice | **none** — retries on later runs |
 | permanent | malformed LLM output, schema-invalid page | consumes one attempt (bounded at 3) |
 | infra | storage write / index add / ledger write failure | **none** — local infra, not the file |
 | refused | anchored provider policy/AUP refusal | **none** — terminal under the same model and content hash |
@@ -1918,7 +1918,8 @@ scan source dir (top level only, Lstat: skip dirs/symlinks)
     file the model reads itself); Claude-path markdown is also checked exactly
     when ingest reads its frontmatter
   → validate page frontmatter from bytes (non-empty map + title); for a page
-    rejected by validation (here, or by the usage-terms checks before the write)
+    rejected by validation (here, or by the usage-terms checks before the write),
+    and for an `openai` reply with no usable choice,
     the backend's unmodified reply (HTTP response body or CLI stdout) is saved
     to `<dir(db_path)>/rejected-replies/<slug>-<hash12>-<path8>.raw`, where
     `<path8>` is the first 8 hex digits of the SHA-256 of the source path. The
@@ -2216,7 +2217,8 @@ sends `reasoning_effort: "none"` and `max_tokens: 4096`; a response with
   malformed JSON → permanent; missing binary → transport (transient).
 - Ollama backend (`httptest`): success and fenced ```-wrapped output both
   yield the unwrapped page; 408/429/5xx → `ErrTransient`; 4xx (400/404) →
-  permanent; empty response → permanent error.
+  permanent; empty response → permanent error; a failure while reading the body
+  → `ErrTransient`.
 
 ### Ingest
 - Two files → pages + index rows + `success` rows. Second run digests nothing
