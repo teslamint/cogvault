@@ -260,11 +260,12 @@ truncate again. HTTP classification matches `ollama`, plus an unloaded-model
 4xx message is transient. A configured `llm.api_key` is sent as
 `Authorization: Bearer <api_key>` on both the `/models` readiness check and the
 digest request; without it, neither request carries an `Authorization` header.
-A whole reply (after fence stripping) that only says the generation was
-cancelled, such as `(canceled by you mid-generation. Sorry!)`, is transient: a
-local model returned it with HTTP 200 and `finish_reason: "stop"`, and the same
-request produced a valid page on a later try. A page that merely contains that
-text is returned unchanged.
+A reply (after fence stripping) without frontmatter whose last line only says
+the generation was cancelled, such as `(canceled by you mid-generation. Sorry!)`,
+is transient: a local model returned it with HTTP 200 and `finish_reason:
+"stop"`, alone or after an echoed instruction paragraph, and the same request
+produced a valid page on a later try. A page with frontmatter, or text that
+mentions the notice inside a line, is returned unchanged.
 
 The ingest runner appends common source-fidelity guidance to the schema text
 passed to every adapter, retaining each backend's existing text/path input

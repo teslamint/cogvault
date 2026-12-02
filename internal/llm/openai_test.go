@@ -127,6 +127,8 @@ func TestOpenAIDigestCancellationNoticeTransient(t *testing.T) {
 		{"(cancelled by you mid-conversation.)", true},
 		{"(cancelled)", true},
 		{"```\n(Cancelled by you mid-task.)\n```", true},
+		// Observed 2026-12-02: an echoed instruction paragraph, then the notice.
+		{"(You are acting as the `wiki_write` tool. You must output ONLY the complete markdown file content for a valid wiki page,\n\n(cancelled by you mid-task)", true},
 		{"---\ntitle: Notes\n---\n\n(cancelled by you mid-task.)", false},
 		{"The talk was (cancelled by you mid-task.) and resumed.", false},
 	} {

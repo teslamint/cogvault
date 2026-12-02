@@ -125,7 +125,7 @@ func (o *OpenAI) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 			return nil, fmt.Errorf("llm.Digest %s: output reached max_tokens %d", req.SourcePath, openAIMaxTokens)
 		}
 		if page := strings.TrimSpace(stripFence(choice.Message.Content)); page != "" {
-			if cancellationNotice.MatchString(page) {
+			if isCancellationReply(page) {
 				// Retrying the same request produced a page, so it costs no attempt.
 				return nil, fmt.Errorf("llm.Digest %s: model replied with a cancellation notice %q: %w", req.SourcePath, page, ErrTransient)
 			}
@@ -135,12 +135,23 @@ func (o *OpenAI) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 	return nil, fmt.Errorf("llm.Digest %s: no usable response choice", req.SourcePath)
 }
 
-// cancellationNotice matches a whole reply that only claims the generation was
+// cancellationNotice matches a line that only claims the generation was
 // cancelled, as observed from a local model: "(canceled by you mid-generation.
 // Sorry!)", "(cancelled by you mid-task.)", "(cancelled by you
-// mid-conversation.)", and "(cancelled)". A page that merely mentions it does
-// not match.
+// mid-conversation.)", and "(cancelled)".
 var cancellationNotice = regexp.MustCompile(`(?i)^\(cancel{1,2}ed(?: by you mid-[a-z]+)?\.?(?: sorry!?)?\)$`)
+
+// isCancellationReply reports a reply that ends in a cancellation notice line
+// and has no frontmatter: the whole reply is the notice, or the model echoed
+// its instructions first. A page with frontmatter that ends in the notice, or
+// text that mentions it inside a line, is not a cancellation.
+func isCancellationReply(page string) bool {
+	if strings.HasPrefix(page, "---") {
+		return false
+	}
+	last := page[strings.LastIndex(page, "\n")+1:]
+	return cancellationNotice.MatchString(strings.TrimSpace(last))
+}
 
 func CheckOpenAIReady(ctx context.Context, baseURL, model, apiKey string) error {
 	if err := validateLoopbackURL(baseURL); err != nil {
