@@ -306,19 +306,34 @@ func lastResultEvent(events []resultEvent) (resultEvent, bool) {
 	return resultEvent{}, false
 }
 
-// stripFence removes one optional leading fence line (``` or ```<lang>) and a
-// matching trailing ``` line; the CLI wraps output inconsistently (U1 spike).
+// stripFence removes one optional leading fence line (``` or ```<lang>) and
+// the fence that closes it, with any text after it (FenceBody); the CLI and
+// local models wrap output inconsistently (U1 spike, 2026-12-03 replies).
 func stripFence(s string) string {
 	s = strings.TrimSpace(s)
 	lines := strings.Split(s, "\n")
 	if len(lines) < 2 || !strings.HasPrefix(strings.TrimSpace(lines[0]), "```") {
 		return s
 	}
-	lines = lines[1:]
-	if n := len(lines); n > 0 && strings.TrimSpace(lines[n-1]) == "```" {
-		lines = lines[:n-1]
+	return strings.TrimSpace(strings.Join(FenceBody(lines[1:]), "\n"))
+}
+
+// FenceBody returns the lines inside a fenced block, given the lines after its
+// opening fence. Code blocks inside the block are balanced, so an odd number
+// of fence lines means the last one closes the block: it and everything after
+// it are dropped. An even number (zero included) means the block is never
+// closed, and all lines are kept.
+func FenceBody(lines []string) []string {
+	last, count := -1, 0
+	for i, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			last, count = i, count+1
+		}
 	}
-	return strings.TrimSpace(strings.Join(lines, "\n"))
+	if count%2 == 1 {
+		return lines[:last]
+	}
+	return lines
 }
 
 func sourceTypePhrase(ext string) string {

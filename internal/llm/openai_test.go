@@ -326,3 +326,23 @@ func TestOpenAIDigestNoUsableChoiceKeepsRaw(t *testing.T) {
 		t.Fatalf("res=%+v; want only Raw set to the response body", res)
 	}
 }
+
+// The opening fence is the first line, so the adapter strips the envelope and
+// ingest never sees it: the closing fence and text after it must go too, and
+// a code block inside the page must stay.
+func TestOpenAIDigestStripsFenceWithTrailingText(t *testing.T) {
+	for _, tc := range []struct{ content, want string }{
+		{"```markdown\n---\ntitle: T\n---\n\n## S\nbody\n```\nDone.", "---\ntitle: T\n---\n\n## S\nbody"},
+		{"```markdown\n---\ntitle: T\n---\n\n```go\nx\n```\ntail\n```\nDone.", "---\ntitle: T\n---\n\n```go\nx\n```\ntail"},
+		{"```markdown\n---\ntitle: T\n---\n\n```go\nx\n```\ntail", "---\ntitle: T\n---\n\n```go\nx\n```\ntail"},
+		{"```\n---\ntitle: T\n---\nbody\n```", "---\ntitle: T\n---\nbody"},
+	} {
+		body, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"finish_reason": "stop", "message": map[string]string{"content": tc.content}}}})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }))
+		res, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourceText: "x"})
+		srv.Close()
+		if err != nil || res.PageContent != tc.want {
+			t.Fatalf("content %q: page = %q err=%v, want %q", tc.content, res.PageContent, err, tc.want)
+		}
+	}
+}

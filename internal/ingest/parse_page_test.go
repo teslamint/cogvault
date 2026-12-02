@@ -99,15 +99,16 @@ func TestCheckPageRepairsEnvelope(t *testing.T) {
 	}
 }
 
-// The page closes at the last bare fence, so a code block inside the page
-// body is kept whole.
+// A code block inside the page is kept whole: with an even number of fence
+// lines after the opening fence the outer block is unclosed, so nothing is cut.
 func TestCheckPageUnwrapKeepsInnerCodeBlock(t *testing.T) {
-	_, _, body, err := checkPage("Here:\n```markdown\n---\ntitle: T\n---\n\n## Code\n```go\nx := 1\n```\n\n## End\ntail\n```\nDone.")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "\n## Code\n```go\nx := 1\n```\n\n## End\ntail"
-	if string(body) != want {
-		t.Fatalf("body = %q, want %q", body, want)
+	for name, tc := range map[string]struct{ content, want string }{
+		"closed outer, text after":    {"Here:\n```markdown\n---\ntitle: T\n---\n\n## Code\n```go\nx := 1\n```\n\n## End\ntail\n```\nDone.", "\n## Code\n```go\nx := 1\n```\n\n## End\ntail"},
+		"unclosed outer, inner block": {"Here:\n```markdown\n---\ntitle: T\n---\n\n## A\n```go\nx\n```\n\n## B\ntail", "\n## A\n```go\nx\n```\n\n## B\ntail"},
+	} {
+		_, _, body, err := checkPage(tc.content)
+		if err != nil || string(body) != tc.want {
+			t.Fatalf("%s: body = %q err=%v, want %q", name, body, err, tc.want)
+		}
 	}
 }

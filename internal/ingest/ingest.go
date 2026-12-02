@@ -1154,7 +1154,7 @@ func checkPageExact(content string) (map[string]any, string, []byte, error) {
 // repairEnvelope fixes two envelope mistakes seen in local-model replies
 // (2026-12-03), and reports whether it changed anything:
 //   - text before the first code fence, in a reply that does not start with
-//     `---`: the text and the fence lines are dropped, keeping the fenced block;
+//     `---`: the text and the fence are dropped, keeping llm.FenceBody;
 //   - frontmatter with no `---` line after the opening one: a closing `---`
 //     is inserted at the first blank line, but only when the next non-blank
 //     line is an ATX heading (isATXHeading). A page with any later `---` is left alone,
@@ -1182,17 +1182,7 @@ func unwrapFencedPage(lines []string) ([]string, bool) {
 		if !strings.HasPrefix(strings.TrimSpace(line), "```") {
 			continue
 		}
-		// The page ends at the last bare fence line, so a code block in the
-		// body stays whole and any text after the fence is dropped. With no
-		// closing fence, the block runs to the end of the reply.
-		inner := lines[i+1:]
-		for end := len(inner) - 1; end >= 0; end-- {
-			if strings.TrimSpace(inner[end]) == "```" {
-				inner = inner[:end]
-				break
-			}
-		}
-		return inner, true
+		return llm.FenceBody(lines[i+1:]), true
 	}
 	return nil, false
 }
