@@ -1157,7 +1157,7 @@ func checkPageExact(content string) (map[string]any, string, []byte, error) {
 //     `---`: the text and the fence lines are dropped, keeping the fenced block;
 //   - frontmatter with no `---` line after the opening one: a closing `---`
 //     is inserted at the first blank line, but only when the next non-blank
-//     line is a Markdown heading. A page with any later `---` is left alone,
+//     line is an ATX heading (isATXHeading). A page with any later `---` is left alone,
 //     because that line may be the real close.
 //
 // The page is stored from the parsed metadata, so a repair never reaches disk
@@ -1215,7 +1215,7 @@ func closeFrontmatter(lines []string) ([]string, bool) {
 		for next < len(lines) && strings.TrimSpace(lines[next]) == "" {
 			next++
 		}
-		if next == len(lines) || !strings.HasPrefix(strings.TrimSpace(lines[next]), "#") {
+		if next == len(lines) || !isATXHeading(lines[next]) {
 			return nil, false
 		}
 		closed := make([]string, 0, len(lines)+1)
@@ -1224,6 +1224,20 @@ func closeFrontmatter(lines []string) ([]string, bool) {
 		return append(closed, lines[i:]...), true
 	}
 	return nil, false
+}
+
+// isATXHeading reports whether line is a CommonMark ATX heading: at most three
+// leading spaces, 1 to 6 `#`, then a space, a tab, or the end of the line.
+func isATXHeading(line string) bool {
+	rest := strings.TrimLeft(line, " ")
+	if len(line)-len(rest) > 3 {
+		return false
+	}
+	n := len(rest) - len(strings.TrimLeft(rest, "#"))
+	if n < 1 || n > 6 {
+		return false
+	}
+	return n == len(rest) || rest[n] == ' ' || rest[n] == '\t'
 }
 
 // quoteTitleLine rewrites the frontmatter `title:` line so its whole remainder

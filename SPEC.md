@@ -1921,7 +1921,8 @@ scan source dir (top level only, Lstat: skip dirs/symlinks)
     fails is validated once more after an envelope repair: in a reply that does
     not start with `---`, text before the first code fence is dropped with the fence lines, and when
     no `---` follows the opening one, a closing `---` is inserted at the first
-    blank line if the next non-blank line is a Markdown heading. If the repair
+    blank line if the next non-blank line is a Markdown ATX heading (at most
+    three leading spaces, 1–6 `#`, then a space, a tab, or the line end). If the repair
     fails too, the original error is reported; for a page
     rejected by validation (here, or by the usage-terms checks before the write),
     and for an `openai` reply with no usable choice,

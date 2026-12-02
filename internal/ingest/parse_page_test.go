@@ -39,6 +39,11 @@ func TestCheckPageReportsWhyAPageIsRejected(t *testing.T) {
 		// Not a repair target: no heading after the blank line, so the
 		// frontmatter end is unknown.
 		{"unclosed frontmatter without heading", "---\ntitle: T\n\nbody\n", "missing frontmatter or title"},
+		// Not a repair target: `#tag` is not an ATX heading, so the line after
+		// the blank line may still be frontmatter.
+		{"hashtag after blank line", "---\ntitle: T\n\n#tag\nusage_terms: invalid\n", "missing frontmatter or title"},
+		{"seven hashes after blank line", "---\ntitle: T\n\n####### x\n", "missing frontmatter or title"},
+		{"indented code hash after blank line", "---\ntitle: T\n\n    # x\n", "missing frontmatter or title"},
 		// Not a repair target: a later --- may be the real close, so the
 		// heading-like line after the blank line may be a YAML comment.
 		{"blank line then later delimiter", "---\ntitle: T\n\n# note\ntags: [a\n---\nbody\n", "frontmatter YAML"},
