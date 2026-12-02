@@ -1917,7 +1917,12 @@ scan source dir (top level only, Lstat: skip dirs/symlinks)
     is reverted before this check is not detected for path inputs (PDF, any
     file the model reads itself); Claude-path markdown is also checked exactly
     when ingest reads its frontmatter
-  → validate page frontmatter from bytes (non-empty map + title); for a page
+  → validate page frontmatter from bytes (non-empty map + title). A page that
+    fails is validated once more after an envelope repair: in a reply that does
+    not start with `---`, text before the first code fence is dropped with the fence lines, and when
+    no `---` follows the opening one, a closing `---` is inserted at the first
+    blank line if the next non-blank line is a Markdown heading. If the repair
+    fails too, the original error is reported; for a page
     rejected by validation (here, or by the usage-terms checks before the write),
     and for an `openai` reply with no usable choice,
     the backend's unmodified reply (HTTP response body or CLI stdout) is saved

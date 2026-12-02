@@ -1113,8 +1113,22 @@ var errNoTitle = errors.New("page missing frontmatter or title")
 
 // checkPage validates a generated page and says why it is rejected. A YAML
 // error is reported as such instead of as a missing frontmatter, so the
-// attention report shows the real cause.
+// attention report shows the real cause. A page that fails is checked once
+// more after repairEnvelope; the original error is reported if that fails too.
 func checkPage(content string) (map[string]any, string, []byte, error) {
+	fm, title, body, err := checkPageExact(content)
+	if err == nil {
+		return fm, title, body, nil
+	}
+	if repaired, ok := repairEnvelope(content); ok {
+		if fm, title, body, rerr := checkPageExact(repaired); rerr == nil {
+			return fm, title, body, nil
+		}
+	}
+	return nil, "", nil, err
+}
+
+func checkPageExact(content string) (map[string]any, string, []byte, error) {
 	fm, body, err := terms.Parse([]byte(content))
 	if err != nil {
 		repaired, ok := quoteTitleLine(content)
@@ -1135,6 +1149,81 @@ func checkPage(content string) (map[string]any, string, []byte, error) {
 		return nil, "", nil, errNoTitle
 	}
 	return fm, title, body, nil
+}
+
+// repairEnvelope fixes two envelope mistakes seen in local-model replies
+// (2026-12-03), and reports whether it changed anything:
+//   - text before the first code fence, in a reply that does not start with
+//     `---`: the text and the fence lines are dropped, keeping the fenced block;
+//   - frontmatter with no `---` line after the opening one: a closing `---`
+//     is inserted at the first blank line, but only when the next non-blank
+//     line is a Markdown heading. A page with any later `---` is left alone,
+//     because that line may be the real close.
+//
+// The page is stored from the parsed metadata, so a repair never reaches disk
+// as written by the model.
+func repairEnvelope(content string) (string, bool) {
+	lines := strings.Split(content, "\n")
+	changed := false
+	if inner, ok := unwrapFencedPage(lines); ok {
+		lines, changed = inner, true
+	}
+	if closed, ok := closeFrontmatter(lines); ok {
+		lines, changed = closed, true
+	}
+	return strings.Join(lines, "\n"), changed
+}
+
+func unwrapFencedPage(lines []string) ([]string, bool) {
+	if len(lines) == 0 || strings.TrimSpace(lines[0]) == "---" {
+		return nil, false
+	}
+	for i, line := range lines {
+		if !strings.HasPrefix(strings.TrimSpace(line), "```") {
+			continue
+		}
+		inner := lines[i+1:]
+		if len(inner) == 0 {
+			return nil, false
+		}
+		end := len(inner) - 1
+		for end > 0 && strings.TrimSpace(inner[end]) == "" {
+			end--
+		}
+		if strings.TrimSpace(inner[end]) == "```" {
+			inner = inner[:end]
+		}
+		return inner, true
+	}
+	return nil, false
+}
+
+func closeFrontmatter(lines []string) ([]string, bool) {
+	if len(lines) < 3 || strings.TrimSpace(lines[0]) != "---" {
+		return nil, false
+	}
+	for _, line := range lines[1:] {
+		if strings.TrimSpace(line) == "---" {
+			return nil, false
+		}
+	}
+	for i := 2; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) != "" {
+			continue
+		}
+		next := i + 1
+		for next < len(lines) && strings.TrimSpace(lines[next]) == "" {
+			next++
+		}
+		if next == len(lines) || !strings.HasPrefix(strings.TrimSpace(lines[next]), "#") {
+			return nil, false
+		}
+		closed := make([]string, 0, len(lines)+1)
+		closed = append(closed, lines[:i]...)
+		closed = append(closed, "---")
+		return append(closed, lines[i:]...), true
+	}
+	return nil, false
 }
 
 // quoteTitleLine rewrites the frontmatter `title:` line so its whole remainder

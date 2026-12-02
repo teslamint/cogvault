@@ -34,6 +34,21 @@ func TestCheckPageReportsWhyAPageIsRejected(t *testing.T) {
 	}{
 		{"yaml error outside title", "---\ntitle: ok\ntags: [a\n---\nbody\n", "frontmatter YAML"},
 		{"no frontmatter", "# heading\nbody\n", "missing frontmatter or title"},
+		// Not a repair target: the fenced block does not start with ---.
+		{"preamble before fenced non-page", "Here it is:\n```markdown\n# T\nbody\n```\n", "missing frontmatter or title"},
+		// Not a repair target: no heading after the blank line, so the
+		// frontmatter end is unknown.
+		{"unclosed frontmatter without heading", "---\ntitle: T\n\nbody\n", "missing frontmatter or title"},
+		// Not a repair target: a later --- may be the real close, so the
+		// heading-like line after the blank line may be a YAML comment.
+		{"blank line then later delimiter", "---\ntitle: T\n\n# note\ntags: [a\n---\nbody\n", "frontmatter YAML"},
+		// Not a repair target: a reply that starts with --- is never unwrapped,
+		// so a fenced example in its body cannot replace the page.
+		{"fenced example in a broken page", "---\ntitle: [bad\ntags: [a\n---\n```\n---\ntitle: Example\n---\n```\n", "frontmatter YAML"},
+		// A reply that ends at an opening fence has nothing inside it; it is
+		// rejected, never a panic that would stop the run.
+		{"preamble then bare fence at end", "preamble\n```markdown", "missing frontmatter or title"},
+		{"preamble then fence and blank lines", "preamble\n```\n\n\n", "missing frontmatter or title"},
 		{"no title", "---\ntype: source\n---\nbody\n", "missing frontmatter or title"},
 		{"blank title", "---\ntitle: \"  \"\n---\nbody\n", "missing frontmatter or title"},
 	}
@@ -42,6 +57,37 @@ func TestCheckPageReportsWhyAPageIsRejected(t *testing.T) {
 			_, _, _, err := checkPage(tt.content)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("checkPage error = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// Shapes seen in local-model replies on 2026-12-03 (synthetic content).
+func TestCheckPageRepairsEnvelope(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+	}{
+		{"filename line then fence", "`slug.md`\n\n```markdown\n---\ntitle: \"Here's T\"\ntype: source\n---\n\n# T\n\n## Summary\nbody\n```"},
+		{"preamble sentence then fence", "Here is the page:\n```\n---\ntitle: T\ntype: source\n---\n\n## Summary\nbody\n```\n"},
+		{"unclosed frontmatter", "---\ntitle: \"T\"\ntype: source\ncategory: reference\n\n## Summary\nbody\n\n## Links\n<!-- none -->"},
+		{"preamble, fence, and unclosed frontmatter", "`slug.md`\n```markdown\n---\ntitle: T\ntype: source\n\n## Summary\nbody\n```"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fm, title, body, err := checkPage(tt.content)
+			if err != nil {
+				t.Fatalf("checkPage: %v", err)
+			}
+			if title != "Here's T" && title != "T" {
+				t.Fatalf("title = %q", title)
+			}
+			if fm["type"] != "source" {
+				t.Fatalf("fm = %v", fm)
+			}
+			b := string(body)
+			if !strings.Contains(b, "## Summary") || strings.Contains(b, "```") || strings.Contains(b, "slug.md") || strings.Contains(b, "type: source") {
+				t.Fatalf("body = %q", b)
 			}
 		})
 	}
