@@ -77,6 +77,7 @@ func TestCheckPageRepairsEnvelope(t *testing.T) {
 		{"preamble sentence then fence", "Here is the page:\n```\n---\ntitle: T\ntype: source\n---\n\n## Summary\nbody\n```\n"},
 		{"unclosed frontmatter", "---\ntitle: \"T\"\ntype: source\ncategory: reference\n\n## Summary\nbody\n\n## Links\n<!-- none -->"},
 		{"preamble, fence, and unclosed frontmatter", "`slug.md`\n```markdown\n---\ntitle: T\ntype: source\n\n## Summary\nbody\n```"},
+		{"text after the closing fence", "Here:\n```markdown\n---\ntitle: T\ntype: source\n---\n\n## Summary\nbody\n```\nDone."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -91,9 +92,22 @@ func TestCheckPageRepairsEnvelope(t *testing.T) {
 				t.Fatalf("fm = %v", fm)
 			}
 			b := string(body)
-			if !strings.Contains(b, "## Summary") || strings.Contains(b, "```") || strings.Contains(b, "slug.md") || strings.Contains(b, "type: source") {
+			if !strings.Contains(b, "## Summary") || strings.Contains(b, "```") || strings.Contains(b, "slug.md") || strings.Contains(b, "type: source") || strings.Contains(b, "Done.") {
 				t.Fatalf("body = %q", b)
 			}
 		})
+	}
+}
+
+// The page closes at the last bare fence, so a code block inside the page
+// body is kept whole.
+func TestCheckPageUnwrapKeepsInnerCodeBlock(t *testing.T) {
+	_, _, body, err := checkPage("Here:\n```markdown\n---\ntitle: T\n---\n\n## Code\n```go\nx := 1\n```\n\n## End\ntail\n```\nDone.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "\n## Code\n```go\nx := 1\n```\n\n## End\ntail"
+	if string(body) != want {
+		t.Fatalf("body = %q, want %q", body, want)
 	}
 }

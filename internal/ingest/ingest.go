@@ -1182,16 +1182,15 @@ func unwrapFencedPage(lines []string) ([]string, bool) {
 		if !strings.HasPrefix(strings.TrimSpace(line), "```") {
 			continue
 		}
+		// The page ends at the last bare fence line, so a code block in the
+		// body stays whole and any text after the fence is dropped. With no
+		// closing fence, the block runs to the end of the reply.
 		inner := lines[i+1:]
-		if len(inner) == 0 {
-			return nil, false
-		}
-		end := len(inner) - 1
-		for end > 0 && strings.TrimSpace(inner[end]) == "" {
-			end--
-		}
-		if strings.TrimSpace(inner[end]) == "```" {
-			inner = inner[:end]
+		for end := len(inner) - 1; end >= 0; end-- {
+			if strings.TrimSpace(inner[end]) == "```" {
+				inner = inner[:end]
+				break
+			}
 		}
 		return inner, true
 	}
