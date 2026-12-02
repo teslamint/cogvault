@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -1152,99 +1151,27 @@ func checkPageExact(content string) (map[string]any, string, []byte, error) {
 	return fm, title, body, nil
 }
 
-// repairEnvelope fixes two envelope mistakes seen in local-model replies
-// (2026-12-03), and reports whether it changed anything:
-//   - text before the first code fence, in a reply that does not start with
-//     `---`: the text and the fence are dropped, keeping llm.FenceBody;
-//   - frontmatter with no `---` line after the opening one: a closing `---`
-//     is inserted at the first blank line, but only when the next non-blank
-//     line is an ATX heading (isATXHeading) and the first line after the
-//     headings and blank lines there is not a `key:` line. An ATX heading is
-//     also a YAML comment, so a key right after it may be a frontmatter key
-//     that the close would move into the body. A page with any later `---` is
-//     left alone, because that line may be the real close.
+// repairEnvelope fixes an envelope mistake seen in local-model replies
+// (2026-12-03), and reports whether it changed anything: in a reply that does
+// not start with `---`, the text before the first code fence and the fence
+// are dropped, keeping llm.FenceBody. A frontmatter with no closing `---` is
+// not repaired: where it ends cannot be told apart from frontmatter keys, so a
+// guessed close could move keys such as usage_terms out of the validated
+// metadata.
 //
 // The page is stored from the parsed metadata, so a repair never reaches disk
 // as written by the model.
 func repairEnvelope(content string) (string, bool) {
 	lines := strings.Split(content, "\n")
-	changed := false
-	if inner, ok := unwrapFencedPage(lines); ok {
-		lines, changed = inner, true
-	}
-	if closed, ok := closeFrontmatter(lines); ok {
-		lines, changed = closed, true
-	}
-	return strings.Join(lines, "\n"), changed
-}
-
-func unwrapFencedPage(lines []string) ([]string, bool) {
 	if len(lines) == 0 || strings.TrimSpace(lines[0]) == "---" {
-		return nil, false
+		return "", false
 	}
 	for i, line := range lines {
-		if !llm.IsFence(line) {
-			continue
-		}
-		return llm.FenceBody(line, lines[i+1:]), true
-	}
-	return nil, false
-}
-
-func closeFrontmatter(lines []string) ([]string, bool) {
-	if len(lines) < 3 || strings.TrimSpace(lines[0]) != "---" {
-		return nil, false
-	}
-	for _, line := range lines[1:] {
-		if strings.TrimSpace(line) == "---" {
-			return nil, false
+		if llm.IsFence(line) {
+			return strings.Join(llm.FenceBody(line, lines[i+1:]), "\n"), true
 		}
 	}
-	for i := 2; i < len(lines); i++ {
-		if strings.TrimSpace(lines[i]) != "" {
-			continue
-		}
-		next := i + 1
-		for next < len(lines) && strings.TrimSpace(lines[next]) == "" {
-			next++
-		}
-		if next == len(lines) || !isATXHeading(lines[next]) || keyAfterComments(lines[next:]) {
-			return nil, false
-		}
-		closed := make([]string, 0, len(lines)+1)
-		closed = append(closed, lines[:i]...)
-		closed = append(closed, "---")
-		return append(closed, lines[i:]...), true
-	}
-	return nil, false
-}
-
-var yamlKeyLine = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*:(\s|$)`)
-
-// keyAfterComments reports whether the first line of lines that is neither
-// blank nor an ATX heading has the shape of a top-level YAML key.
-func keyAfterComments(lines []string) bool {
-	for _, line := range lines {
-		if strings.TrimSpace(line) == "" || isATXHeading(line) {
-			continue
-		}
-		return yamlKeyLine.MatchString(line)
-	}
-	return false
-}
-
-// isATXHeading reports whether line is a CommonMark ATX heading: at most three
-// leading spaces, 1 to 6 `#`, then a space, a tab, or the end of the line.
-func isATXHeading(line string) bool {
-	rest := strings.TrimLeft(line, " ")
-	if len(line)-len(rest) > 3 {
-		return false
-	}
-	n := len(rest) - len(strings.TrimLeft(rest, "#"))
-	if n < 1 || n > 6 {
-		return false
-	}
-	return n == len(rest) || rest[n] == ' ' || rest[n] == '\t'
+	return "", false
 }
 
 // quoteTitleLine rewrites the frontmatter `title:` line so its whole remainder

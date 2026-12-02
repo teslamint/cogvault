@@ -66,22 +66,12 @@ func TestCheckPageReportsWhyAPageIsRejected(t *testing.T) {
 		// that could open the page.
 		{"four-space indented opener", "Here it is:\n    ```markdown\n---\ntitle: T\n---\nbody\n", "missing frontmatter or title"},
 		{"tab indented opener", "Here it is:\n\t```markdown\n---\ntitle: T\n---\nbody\n", "missing frontmatter or title"},
-		// Not a repair target: no heading after the blank line, so the
-		// frontmatter end is unknown.
-		{"unclosed frontmatter without heading", "---\ntitle: T\n\nbody\n", "missing frontmatter or title"},
-		// Not a repair target: `#tag` is not an ATX heading, so the line after
-		// the blank line may still be frontmatter.
-		{"hashtag after blank line", "---\ntitle: T\n\n#tag\nusage_terms: invalid\n", "missing frontmatter or title"},
-		{"seven hashes after blank line", "---\ntitle: T\n\n####### x\n", "missing frontmatter or title"},
-		// Not a repair target: "# note" is an ATX heading in Markdown but also a
-		// YAML comment, so keys after it may still be frontmatter; closing before
-		// it would move usage_terms out of the validated metadata.
-		{"heading-like comment then a key", "---\ntitle: T\n\n# note\nusage_terms: invalid\n\n## Summary\nbody\n", "missing frontmatter or title"},
-		{"two heading-like comments then a key", "---\ntitle: T\n\n# a\n\n## b\nusage_terms: invalid\n\n## Summary\nbody\n", "missing frontmatter or title"},
-		{"indented code hash after blank line", "---\ntitle: T\n\n    # x\n", "missing frontmatter or title"},
-		// Not a repair target: a later --- may be the real close, so the
-		// heading-like line after the blank line may be a YAML comment.
-		{"blank line then later delimiter", "---\ntitle: T\n\n# note\ntags: [a\n---\nbody\n", "frontmatter YAML"},
+		// Not repaired: a frontmatter with no closing --- stays rejected, even
+		// when a heading follows a blank line, because a heading is also a YAML
+		// comment and the keys after it may still be frontmatter.
+		{"unclosed frontmatter", "---\ntitle: T\ntype: source\n\n## Summary\nbody\n", "frontmatter"},
+		{"unclosed frontmatter with a key after a comment", "---\ntitle: T\n\n# note\n\"usage_terms\": invalid\n\n## Summary\nbody\n", "frontmatter"},
+		{"unclosed frontmatter in a fence", "`slug.md`\n```markdown\n---\ntitle: T\ntype: source\n\n## Summary\nbody\n```", "frontmatter"},
 		// Not a repair target: a reply that starts with --- is never unwrapped,
 		// so a fenced example in its body cannot replace the page.
 		{"fenced example in a broken page", "---\ntitle: [bad\ntags: [a\n---\n```\n---\ntitle: Example\n---\n```\n", "frontmatter YAML"},
@@ -110,8 +100,6 @@ func TestCheckPageRepairsEnvelope(t *testing.T) {
 	}{
 		{"filename line then fence", "`slug.md`\n\n```markdown\n---\ntitle: \"Here's T\"\ntype: source\n---\n\n# T\n\n## Summary\nbody\n```"},
 		{"preamble sentence then fence", "Here is the page:\n```\n---\ntitle: T\ntype: source\n---\n\n## Summary\nbody\n```\n"},
-		{"unclosed frontmatter", "---\ntitle: \"T\"\ntype: source\ncategory: reference\n\n## Summary\nbody\n\n## Links\n<!-- none -->"},
-		{"preamble, fence, and unclosed frontmatter", "`slug.md`\n```markdown\n---\ntitle: T\ntype: source\n\n## Summary\nbody\n```"},
 		{"text after the closing fence", "Here:\n```markdown\n---\ntitle: T\ntype: source\n---\n\n## Summary\nbody\n```\nDone."},
 	}
 	for _, tt := range tests {
