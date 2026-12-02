@@ -35,7 +35,8 @@ type DigestRequest struct {
 type DigestResult struct {
 	PageContent string
 	// Raw is the backend's unmodified reply (HTTP response body or CLI stdout),
-	// kept only so a rejected page can be diagnosed.
+	// kept only so a rejected page can be diagnosed. A permanent Digest error
+	// may come with a result that carries only Raw.
 	Raw []byte
 }
 

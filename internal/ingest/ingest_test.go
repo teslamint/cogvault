@@ -1290,6 +1290,13 @@ func TestRunRejectedReplySavedForMalformedUsageTerms(t *testing.T) {
 	mustSaved(t, saved, raw)
 }
 
+// A reply with no usable choice never reaches checkPage; the adapter returns
+// its body with the error, and that reply is kept too.
+func TestRunRejectedReplySavedForNoUsableChoice(t *testing.T) {
+	raw, saved := rejectedReplyRunNamed(t, "a.md", "```\n```", nil)
+	mustSaved(t, saved, raw)
+}
+
 func TestRunRejectedReplyReplacesSymlinkWithoutWritingThrough(t *testing.T) {
 	victim := filepath.Join(t.TempDir(), "victim")
 	raw, saved := rejectedReplyRun(t, func(dir, saved string) {

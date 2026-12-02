@@ -437,6 +437,9 @@ func (r *Runner) digestOne(parent context.Context, entry scanEntry, hash, schema
 		} else if errors.Is(err, llm.ErrRefused) {
 			class = classRefused
 		}
+		if class == classPermanent && res != nil {
+			r.saveRejectedReply(entry.absPath, slug, hash, res.Raw)
+		}
 		r.recordFailure(entry, hash, origin, prev, report, "digest: "+err.Error(), class)
 		return
 	}

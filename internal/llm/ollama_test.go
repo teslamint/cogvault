@@ -98,6 +98,14 @@ func TestOllamaDigestEmptyResponse(t *testing.T) {
 	}
 }
 
+func TestOllamaDigestBodyReadFailureTransient(t *testing.T) {
+	srv := truncatedBodyServer(t)
+	_, err := NewOllama(srv.URL, "m").Digest(context.Background(), DigestRequest{SourcePath: "/tmp/a.pdf"})
+	if err == nil || !errors.Is(err, ErrTransient) || !strings.Contains(err.Error(), "read response") {
+		t.Fatalf("err=%v; want transient read-response error", err)
+	}
+}
+
 func TestOllamaDefaultBaseURL(t *testing.T) {
 	o := NewOllama("", "m")
 	if o.baseURL != "http://localhost:11434" {

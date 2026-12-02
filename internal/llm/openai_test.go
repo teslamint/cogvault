@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -282,5 +283,46 @@ func TestOpenAIReadyDeadline(t *testing.T) {
 	defer cancel()
 	if err := CheckOpenAIReady(ctx, srv.URL, "m", ""); err == nil || !errors.Is(err, ErrTransient) {
 		t.Fatalf("err=%v", err)
+	}
+}
+
+// The deadline can expire after the headers arrive, while the model is still
+// generating the body (observed 2026-12-02 on a slowed local server). Any
+// failure while reading the body is retried, so it must not consume an
+// attempt. A short body is used because a test deadline can also expire
+// before the headers, which is the transport path.
+func TestOpenAIDigestBodyReadFailureTransient(t *testing.T) {
+	srv := truncatedBodyServer(t)
+	_, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourceText: "x"})
+	if err == nil || !errors.Is(err, ErrTransient) || !strings.Contains(err.Error(), "read response") {
+		t.Fatalf("err=%v; want transient read-response error", err)
+	}
+}
+
+// truncatedBodyServer sends 200 headers and part of a declared body, then
+// closes the connection, so the client fails while reading the body.
+func truncatedBodyServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "1000")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"choices":`))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// A reply with no usable choice is permanent, but its body is returned with
+// the error so ingest can save it for diagnosis.
+func TestOpenAIDigestNoUsableChoiceKeepsRaw(t *testing.T) {
+	raw := []byte(`{"choices":[{"finish_reason":"stop","message":{"content":"` + "```\\n```" + `"}}]}`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(raw) }))
+	defer srv.Close()
+	res, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourceText: "x"})
+	if err == nil || errors.Is(err, ErrTransient) || !strings.Contains(err.Error(), "no usable response choice") {
+		t.Fatalf("err=%v; want permanent no-usable-choice error", err)
+	}
+	if res == nil || !bytes.Equal(res.Raw, raw) || res.PageContent != "" {
+		t.Fatalf("res=%+v; want only Raw set to the response body", res)
 	}
 }
