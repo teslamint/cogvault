@@ -229,8 +229,10 @@ func WithTimeout(d time.Duration) Option
 runs `claude --print --output-format json --allowedTools "Read"` with the prompt
 (schema text + instructions + absolute source path) on **stdin** (avoids ARG_MAX),
 a per-call timeout, strips an optional leading ``` fence and the fence that
-closes it, with any text after it (an odd count of later fence lines means the
-last one closes; inner code blocks are balanced), and
+closes it, with any text after it (`FenceBody`: a fence with an info string
+opens an inner block closed only by a bare fence at least as long; of the bare
+fences at least as long as the opener outside inner blocks, an odd count means
+the last one closes), and
 parses stdout as an event array. Only the final `type: "result"` event can
 classify structured output or provide a diagnostic. `buildPrompt`
 uses `SourceExt` to emit a type-aware read instruction (PDF/markdown/generic) and

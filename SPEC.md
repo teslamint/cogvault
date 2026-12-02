@@ -1920,10 +1920,12 @@ scan source dir (top level only, Lstat: skip dirs/symlinks)
   → validate page frontmatter from bytes (non-empty map + title). A page that
     fails is validated once more after an envelope repair: in a reply that does
     not start with `---`, text before the first code fence line is dropped with
-    that line, and the closing fence is found as in the adapters: inner code
-    blocks are balanced, so an odd number of later fence lines means the last
-    one closes the block and it and any text after it are dropped (an even
-    number means the block is unclosed and runs to the reply end), and when
+    that line, and the closing fence is found as in the adapters: a fence with
+    an info string opens an inner block that only a bare fence at least as long
+    closes, and a bare fence shorter than the opener is content; of the other
+    bare fences, an odd number means the last one closes the block and it and
+    any text after it are dropped (an even number means the block is unclosed
+    and runs to the reply end), and when
     no `---` follows the opening one, a closing `---` is inserted at the first
     blank line if the next non-blank line is a Markdown ATX heading (at most
     three leading spaces, 1–6 `#`, then a space, a tab, or the line end). If the repair

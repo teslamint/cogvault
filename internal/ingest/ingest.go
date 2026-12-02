@@ -1182,7 +1182,7 @@ func unwrapFencedPage(lines []string) ([]string, bool) {
 		if !strings.HasPrefix(strings.TrimSpace(line), "```") {
 			continue
 		}
-		return llm.FenceBody(lines[i+1:]), true
+		return llm.FenceBody(line, lines[i+1:]), true
 	}
 	return nil, false
 }

@@ -336,6 +336,21 @@ func TestOpenAIDigestStripsFenceWithTrailingText(t *testing.T) {
 		{"```markdown\n---\ntitle: T\n---\n\n```go\nx\n```\ntail\n```\nDone.", "---\ntitle: T\n---\n\n```go\nx\n```\ntail"},
 		{"```markdown\n---\ntitle: T\n---\n\n```go\nx\n```\ntail", "---\ntitle: T\n---\n\n```go\nx\n```\ntail"},
 		{"```\n---\ntitle: T\n---\nbody\n```", "---\ntitle: T\n---\nbody"},
+		// A longer inner fence holds a shorter one as content; the outer block
+		// is never closed, so nothing after the inner block is cut.
+		{"`````markdown\n---\ntitle: T\n---\n````text\n```\nexample\n````\n## Important\nqualification", "---\ntitle: T\n---\n````text\n```\nexample\n````\n## Important\nqualification"},
+		// A bare inner block (no info string) is paired; the odd bare fence closes.
+		{"```\n---\ntitle: T\n---\n```\nplain\n```\ntail\n```\nDone.", "---\ntitle: T\n---\n```\nplain\n```\ntail"},
+		// Unclosed outer around a bare inner block: two bare fences, so nothing is cut.
+		{"```\n---\ntitle: T\n---\n```\nplain\n```\ntail", "---\ntitle: T\n---\n```\nplain\n```\ntail"},
+		// A bare fence shorter than the opener is content, not the close.
+		{"````\n---\ntitle: T\n---\nbody\n```\nkept", "---\ntitle: T\n---\nbody\n```\nkept"},
+		// Inside a ````-block, a bare ``` is content and does not end it; the
+		// ```` that does end it is followed by the real close.
+		{"```\n---\ntitle: T\n---\n````text\n```\nx\n````\nafter\n```\nDone.", "---\ntitle: T\n---\n````text\n```\nx\n````\nafter"},
+		// An info-string fence opens an inner block, so the bare fence after it
+		// closes that block, not the page; the following bare fence is the close.
+		{"```\n---\ntitle: T\n---\n```go\nx\n```\nafter\n```\nDone.", "---\ntitle: T\n---\n```go\nx\n```\nafter"},
 	} {
 		body, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"finish_reason": "stop", "message": map[string]string{"content": tc.content}}}})
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }))

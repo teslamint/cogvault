@@ -315,18 +315,31 @@ func stripFence(s string) string {
 	if len(lines) < 2 || !strings.HasPrefix(strings.TrimSpace(lines[0]), "```") {
 		return s
 	}
-	return strings.TrimSpace(strings.Join(FenceBody(lines[1:]), "\n"))
+	return strings.TrimSpace(strings.Join(FenceBody(lines[0], lines[1:]), "\n"))
 }
 
-// FenceBody returns the lines inside a fenced block, given the lines after its
-// opening fence. Code blocks inside the block are balanced, so an odd number
-// of fence lines means the last one closes the block: it and everything after
-// it are dropped. An even number (zero included) means the block is never
-// closed, and all lines are kept.
-func FenceBody(lines []string) []string {
-	last, count := -1, 0
+// FenceBody returns the lines inside a fenced block that opens with opener,
+// given the lines after it. Following CommonMark, a fence with an info string
+// opens an inner block that only a bare fence at least as long closes, and a
+// bare fence shorter than opener is content. The remaining bare fences, at
+// least as long as opener and outside an inner block, are either the close or
+// bare inner blocks, which come in pairs: an odd number means the last one
+// closes, and it and everything after it are dropped; an even number (zero
+// included) means the block is unclosed, and all lines are kept.
+func FenceBody(opener string, lines []string) []string {
+	outer, _ := fenceRun(opener)
+	inner, last, count := 0, -1, 0
 	for i, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+		n, info := fenceRun(line)
+		switch {
+		case n == 0:
+		case inner > 0:
+			if info == "" && n >= inner {
+				inner = 0
+			}
+		case info != "":
+			inner = n
+		case n >= outer:
 			last, count = i, count+1
 		}
 	}
@@ -334,6 +347,17 @@ func FenceBody(lines []string) []string {
 		return lines[:last]
 	}
 	return lines
+}
+
+// fenceRun returns the backtick count of a fence line (0 when it is not one,
+// that is, fewer than 3 backticks) and the info string after them.
+func fenceRun(line string) (int, string) {
+	line = strings.TrimSpace(line)
+	n := len(line) - len(strings.TrimLeft(line, "`"))
+	if n < 3 {
+		return 0, ""
+	}
+	return n, strings.TrimSpace(line[n:])
 }
 
 func sourceTypePhrase(ext string) string {
