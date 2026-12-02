@@ -1915,7 +1915,9 @@ scan source dir (top level only, Lstat: skip dirs/symlinks)
     is reverted before this check is not detected for path inputs (PDF, any
     file the model reads itself); Claude-path markdown is also checked exactly
     when ingest reads its frontmatter
-  → validate page frontmatter from bytes (non-empty map + title)
+  → validate page frontmatter from bytes (non-empty map + title); a rejected reply
+    is saved as-is to `<dir(db_path)>/rejected-replies/<slug>-<hash12>.md` (0600,
+    overwritten per retry, never in the wiki); a save error is only logged
   → set `ingested_at` to the run's local date (YYYY-MM-DD), replacing any model value
   → drop model `archive_capture_ids`/`archive_object_id`; set them from the archive
     capture map only when its object ID matches these bytes (§9.16, experimental)

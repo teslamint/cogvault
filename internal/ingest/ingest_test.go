@@ -1201,6 +1201,44 @@ func TestRunUnparsableFrontmatterPermanentNoWrite(t *testing.T) {
 	}
 }
 
+// A rejected reply is kept outside the wiki so a later look can tell why the
+// model's output failed; the ledger keeps only the error text.
+func TestRunValidationFailureSavesRejectedReply(t *testing.T) {
+	reply := "plain text, no frontmatter, no title"
+	m := &mockLLM{fn: func(req llm.DigestRequest) (*llm.DigestResult, error) {
+		return &llm.DigestResult{PageContent: reply}, nil
+	}}
+	h := newHarness(t, []string{"md"}, m)
+	src := h.write(t, "a.md", "one")
+
+	if _, err := h.runner.Run(context.Background(), RunOptions{Origin: "scheduled"}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	hash := contentHash([]byte("one"))
+	saved := filepath.Join(filepath.Dir(h.dbPath), "rejected-replies", slugFor(src, hash)+"-"+hash[:12]+".md")
+	got, err := os.ReadFile(saved)
+	if err != nil {
+		t.Fatalf("rejected reply not saved: %v", err)
+	}
+	if string(got) != reply {
+		t.Fatalf("saved = %q, want %q", got, reply)
+	}
+	if info, err := os.Stat(saved); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("saved mode = %v err=%v, want 0600", info.Mode().Perm(), err)
+	}
+}
+
+func TestRunValidPageSavesNoRejectedReply(t *testing.T) {
+	h := newHarness(t, []string{"md"}, okLLM())
+	h.write(t, "a.md", "one")
+	if _, err := h.runner.Run(context.Background(), RunOptions{Origin: "scheduled"}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(h.dbPath), "rejected-replies")); !os.IsNotExist(err) {
+		t.Fatalf("rejected-replies exists after a valid page: err=%v", err)
+	}
+}
+
 func TestRunMissingFrontmatterTitlePermanent(t *testing.T) {
 	m := &mockLLM{fn: func(req llm.DigestRequest) (*llm.DigestResult, error) {
 		return &llm.DigestResult{PageContent: "---\ntype: source\n---\n\nbody\n"}, nil

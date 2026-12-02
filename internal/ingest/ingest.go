@@ -452,6 +452,7 @@ func (r *Runner) digestOne(parent context.Context, entry scanEntry, hash, schema
 	}
 	fm, title, body, err := checkPage(res.PageContent)
 	if err != nil {
+		r.saveRejectedReply(slug, hash, res.PageContent)
 		r.recordFailure(entry, hash, origin, prev, report, "validate: "+err.Error(), classPermanent)
 		return
 	}
@@ -807,6 +808,23 @@ func (r *Runner) readSchema() (string, error) {
 		return "", fmt.Errorf("ingest.Run: %w", err)
 	}
 	return string(data), nil
+}
+
+// saveRejectedReply keeps the reply that failed page validation in
+// <dir(db_path)>/rejected-replies/<slug>-<hash12>.md, outside the wiki, so a
+// later look can tell why the model's output was rejected; the ledger keeps
+// only the error text. One file per source content, overwritten on each retry.
+// A save failure is logged and never changes the item's classification.
+func (r *Runner) saveRejectedReply(slug, hash, content string) {
+	dir := filepath.Join(filepath.Dir(r.dbPath), "rejected-replies")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		slog.Warn("ingest: could not save rejected reply", "source_hash_prefix", hash[:12], "error", err)
+		return
+	}
+	path := filepath.Join(dir, slug+"-"+hash[:12]+".md")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		slog.Warn("ingest: could not save rejected reply", "source_hash_prefix", hash[:12], "error", err)
+	}
 }
 func attemptsOf(prev *ledgerRow) int {
 	if prev == nil {
