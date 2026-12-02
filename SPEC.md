@@ -246,7 +246,7 @@ Per-file failures are classified; the run always continues past them (§10.3).
 
 | Class | Examples | Attempt cost |
 |------|------|------|
-| transient | quota/rate limit, timeout, CLI transport, generic API/CLI failure, `error_during_execution` | **none** — retries on later runs |
+| transient | quota/rate limit, timeout, CLI transport, generic API/CLI failure, `error_during_execution`, an `openai` reply that is only a cancellation notice | **none** — retries on later runs |
 | permanent | malformed LLM output, schema-invalid page | consumes one attempt (bounded at 3) |
 | infra | storage write / index add / ledger write failure | **none** — local infra, not the file |
 | refused | anchored provider policy/AUP refusal | **none** — terminal under the same model and content hash |
