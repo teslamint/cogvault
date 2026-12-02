@@ -354,6 +354,8 @@ func TestOpenAIDigestStripsFenceWithTrailingText(t *testing.T) {
 		// A fence indented four spaces is indented code, not a fence, so it
 		// cannot close the unclosed outer block.
 		{"```\n---\ntitle: T\n---\nbody\n    ```\n## Important\nqualification", "---\ntitle: T\n---\nbody\n    ```\n## Important\nqualification"},
+		// A leading tab is indentation to column 4 too.
+		{"```\n---\ntitle: T\n---\nbody\n\t```\n## Important\nqualification", "---\ntitle: T\n---\nbody\n\t```\n## Important\nqualification"},
 		// Up to three spaces still make a fence.
 		{"```\n---\ntitle: T\n---\nbody\n   ```\nDone.", "---\ntitle: T\n---\nbody"},
 	} {

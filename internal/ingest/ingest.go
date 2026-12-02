@@ -1179,7 +1179,7 @@ func unwrapFencedPage(lines []string) ([]string, bool) {
 		return nil, false
 	}
 	for i, line := range lines {
-		if !strings.HasPrefix(strings.TrimSpace(line), "```") {
+		if !llm.IsFence(line) {
 			continue
 		}
 		return llm.FenceBody(line, lines[i+1:]), true

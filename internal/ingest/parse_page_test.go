@@ -36,6 +36,10 @@ func TestCheckPageReportsWhyAPageIsRejected(t *testing.T) {
 		{"no frontmatter", "# heading\nbody\n", "missing frontmatter or title"},
 		// Not a repair target: the fenced block does not start with ---.
 		{"preamble before fenced non-page", "Here it is:\n```markdown\n# T\nbody\n```\n", "missing frontmatter or title"},
+		// Not a repair target: an indented ``` line is indented code, not a fence
+		// that could open the page.
+		{"four-space indented opener", "Here it is:\n    ```markdown\n---\ntitle: T\n---\nbody\n", "missing frontmatter or title"},
+		{"tab indented opener", "Here it is:\n\t```markdown\n---\ntitle: T\n---\nbody\n", "missing frontmatter or title"},
 		// Not a repair target: no heading after the blank line, so the
 		// frontmatter end is unknown.
 		{"unclosed frontmatter without heading", "---\ntitle: T\n\nbody\n", "missing frontmatter or title"},

@@ -230,7 +230,8 @@ runs `claude --print --output-format json --allowedTools "Read"` with the prompt
 (schema text + instructions + absolute source path) on **stdin** (avoids ARG_MAX),
 a per-call timeout, strips an optional leading ``` fence and the fence that
 closes it, with any text after it (`FenceBody`: a fence line has at most three
-leading spaces; a fence with an info string opens an inner block closed only by
+leading spaces and no leading tab (`IsFence`, used for the opener as well); a
+fence with an info string opens an inner block closed only by
 a bare fence at least as long; then, as a heuristic for model replies, an odd
 count of the remaining bare fences at least as long as the opener means the
 last one closes), and

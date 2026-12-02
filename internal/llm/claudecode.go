@@ -312,7 +312,7 @@ func lastResultEvent(events []resultEvent) (resultEvent, bool) {
 func stripFence(s string) string {
 	s = strings.TrimSpace(s)
 	lines := strings.Split(s, "\n")
-	if len(lines) < 2 || !strings.HasPrefix(strings.TrimSpace(lines[0]), "```") {
+	if len(lines) < 2 || !IsFence(lines[0]) {
 		return s
 	}
 	return strings.TrimSpace(strings.Join(FenceBody(lines[0], lines[1:]), "\n"))
@@ -350,20 +350,25 @@ func FenceBody(opener string, lines []string) []string {
 	return lines
 }
 
-// fenceRun returns the backtick count of a fence line (0 when it is not one:
-// more than three leading spaces, or fewer than 3 backticks) and the info
-// string after them.
+// IsFence reports whether line is a backtick fence line: at most three leading
+// spaces (a tab counts as more), then three or more backticks.
+func IsFence(line string) bool {
+	n, _ := fenceRun(line)
+	return n > 0
+}
+
+// fenceRun returns the backtick count of a fence line (0 when it is not one,
+// see IsFence) and the info string after them.
 func fenceRun(line string) (int, string) {
 	rest := strings.TrimLeft(line, " ")
 	if len(line)-len(rest) > 3 {
 		return 0, ""
 	}
-	line = strings.TrimSpace(rest)
-	n := len(line) - len(strings.TrimLeft(line, "`"))
+	n := len(rest) - len(strings.TrimLeft(rest, "`"))
 	if n < 3 {
 		return 0, ""
 	}
-	return n, strings.TrimSpace(line[n:])
+	return n, strings.TrimSpace(rest[n:])
 }
 
 func sourceTypePhrase(ext string) string {
