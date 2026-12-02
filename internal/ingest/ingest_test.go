@@ -1206,20 +1206,27 @@ func TestRunUnparsableFrontmatterPermanentNoWrite(t *testing.T) {
 	}
 }
 
-// A rejected reply is kept outside the wiki so a later look can tell why the
-// model's output failed; the ledger keeps only the error text. The real openai
-// adapter strips the fence and drops the HTTP envelope before validation, so
-// the saved file must hold the response body byte-for-byte, not PageContent.
-func TestRunValidationFailureSavesRawOpenAIReply(t *testing.T) {
-	raw := []byte(`{"choices":[{"finish_reason":"stop","message":{"content":"preamble\n` + "```yaml" + `\ntitle missing\n` + "```" + `\n"}}],"usage":{"completion_tokens":9}}`)
+// rejectedReplyRun runs the real openai adapter and the real ingest against a
+// reply that fails validation. prepare may set up the rejected-replies
+// directory first. It returns the response body and the path the reply is
+// saved to.
+func rejectedReplyRun(t *testing.T, prepare func(dir, saved string)) (raw []byte, saved string) {
+	t.Helper()
+	raw = []byte(`{"choices":[{"finish_reason":"stop","message":{"content":"preamble\n` + "```yaml" + `\ntitle missing\n` + "```" + `\n"}}],"usage":{"completion_tokens":9}}`)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(raw)
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 	h := newHarnessWith(t, []string{"md"}, okLLM(), func(c *config.Config) { c.LLM.MaxInputChars = 100 })
 	h.runner.llm = llm.NewOpenAI(srv.URL, "m", "")
 	src := h.write(t, "a.md", "one")
-
+	hash := contentHash([]byte("one"))
+	pathID := fmt.Sprintf("%x", sha256.Sum256([]byte(src)))[:8]
+	dir := filepath.Join(filepath.Dir(h.dbPath), "rejected-replies")
+	saved = filepath.Join(dir, slugFor(src, hash)+"-"+hash[:12]+"-"+pathID+".raw")
+	if prepare != nil {
+		prepare(dir, saved)
+	}
 	rep, err := h.runner.Run(context.Background(), RunOptions{Origin: "scheduled"})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -1227,18 +1234,105 @@ func TestRunValidationFailureSavesRawOpenAIReply(t *testing.T) {
 	if rep.Failed != 1 {
 		t.Fatalf("counts = %+v, want failed=1", rep)
 	}
-	hash := contentHash([]byte("one"))
-	pathID := fmt.Sprintf("%x", sha256.Sum256([]byte(src)))[:8]
-	saved := filepath.Join(filepath.Dir(h.dbPath), "rejected-replies", slugFor(src, hash)+"-"+hash[:12]+"-"+pathID+".raw")
-	got, err := os.ReadFile(saved)
+	return raw, saved
+}
+
+func mustSaved(t *testing.T, saved string, raw []byte) {
+	t.Helper()
+	info, err := os.Lstat(saved)
 	if err != nil {
 		t.Fatalf("rejected reply not saved: %v", err)
 	}
-	if !bytes.Equal(got, raw) {
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		t.Fatalf("saved mode = %v, want regular 0600", info.Mode())
+	}
+	if got, _ := os.ReadFile(saved); !bytes.Equal(got, raw) {
 		t.Fatalf("saved = %q, want response body %q", got, raw)
 	}
-	if info, err := os.Stat(saved); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("saved mode = %v err=%v, want 0600", info.Mode().Perm(), err)
+}
+
+// A rejected reply is kept outside the wiki so a later look can tell why the
+// model's output failed; the ledger keeps only the error text. The real openai
+// adapter strips the fence and drops the HTTP envelope before validation, so
+// the saved file must hold the response body byte-for-byte, not PageContent.
+func TestRunValidationFailureSavesRawOpenAIReply(t *testing.T) {
+	raw, saved := rejectedReplyRun(t, nil)
+	mustSaved(t, saved, raw)
+	if info, err := os.Stat(filepath.Dir(saved)); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("dir mode = %v err=%v, want 0700", info.Mode().Perm(), err)
+	}
+}
+
+func TestRunRejectedReplyReplacesSymlinkWithoutWritingThrough(t *testing.T) {
+	victim := filepath.Join(t.TempDir(), "victim")
+	raw, saved := rejectedReplyRun(t, func(dir, saved string) {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(victim, []byte("keep"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(victim, saved); err != nil {
+			t.Fatal(err)
+		}
+	})
+	mustSaved(t, saved, raw)
+	if got, _ := os.ReadFile(victim); string(got) != "keep" {
+		t.Fatalf("symlink target = %q, want unchanged", got)
+	}
+	if info, _ := os.Stat(victim); info.Mode().Perm() != 0o644 {
+		t.Fatalf("symlink target mode = %v, want unchanged 0644", info.Mode().Perm())
+	}
+}
+
+func TestRunRejectedReplyReplacesLooseFile(t *testing.T) {
+	raw, saved := rejectedReplyRun(t, func(dir, saved string) {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(saved, []byte("old"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(saved, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	mustSaved(t, saved, raw)
+}
+
+func TestRunRejectedReplyRefusesLooseOrSymlinkedDir(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		prepare func(t *testing.T, dir string) (checkEmpty string)
+	}{
+		{"group-readable dir", func(t *testing.T, dir string) string {
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		}},
+		{"symlinked dir", func(t *testing.T, dir string) string {
+			// A private decoy, so only the symlink check can refuse it.
+			other := t.TempDir()
+			if err := os.Chmod(other, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(other, dir); err != nil {
+				t.Fatal(err)
+			}
+			return other
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var checkEmpty string
+			rejectedReplyRun(t, func(dir, saved string) { checkEmpty = tc.prepare(t, dir) })
+			if entries, err := os.ReadDir(checkEmpty); err != nil || len(entries) != 0 {
+				t.Fatalf("entries = %v err=%v, want nothing written", entries, err)
+			}
+		})
 	}
 }
 

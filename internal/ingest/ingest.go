@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -815,22 +816,63 @@ func (r *Runner) readSchema() (string, error) {
 // outside the wiki, so a later look can tell why the model's output was
 // rejected; the ledger keeps only the error text. path8 separates two sources
 // with the same name and content. One file per source path and content,
-// overwritten on each retry. A backend that keeps no raw reply saves nothing.
+// replaced on each retry. A backend that keeps no raw reply saves nothing.
 // A save failure is logged and never changes the item's classification.
 func (r *Runner) saveRejectedReply(sourcePath, slug, hash string, raw []byte) {
 	if len(raw) == 0 {
 		return
 	}
-	dir := config.RejectedRepliesDir(r.dbPath)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		slog.Warn("ingest: could not save rejected reply", "source_hash_prefix", hash[:12], "error", err)
-		return
-	}
 	pathID := fmt.Sprintf("%x", sha256.Sum256([]byte(sourcePath)))[:8]
-	path := filepath.Join(dir, slug+"-"+hash[:12]+"-"+pathID+".raw")
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
+	name := slug + "-" + hash[:12] + "-" + pathID + ".raw"
+	if err := writePrivateFile(config.RejectedRepliesDir(r.dbPath), name, raw); err != nil {
 		slog.Warn("ingest: could not save rejected reply", "source_hash_prefix", hash[:12], "error", err)
 	}
+}
+
+// writePrivateFile replaces dir/name with data and never follows a symlink at
+// either path. dir is created 0700 when missing and is refused unless it is a
+// real directory owned by this user with no group or world bits. The data goes
+// to a new 0600 temporary file that is renamed over name, so a symlink at name
+// is replaced, not written through, and an older file's looser mode is not
+// kept.
+func writePrivateFile(dir, name string, data []byte) error {
+	parent, err := unix.Open(filepath.Dir(dir), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", filepath.Dir(dir), err)
+	}
+	defer unix.Close(parent)
+	base := filepath.Base(dir)
+	if err := unix.Mkdirat(parent, base, 0o700); err != nil && !errors.Is(err, unix.EEXIST) {
+		return fmt.Errorf("create %s: %w", dir, err)
+	}
+	dirfd, err := unix.Openat(parent, base, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", dir, err)
+	}
+	defer unix.Close(dirfd)
+	var st unix.Stat_t
+	if err := unix.Fstat(dirfd, &st); err != nil {
+		return fmt.Errorf("stat %s: %w", dir, err)
+	}
+	if int(st.Uid) != os.Geteuid() || st.Mode&0o077 != 0 {
+		return fmt.Errorf("%s must be a directory owned by uid %d with no group or world access; found uid %d mode %o", dir, os.Geteuid(), st.Uid, st.Mode&0o777)
+	}
+	tmp := "." + name + "." + rand.Text() + ".tmp"
+	fd, err := unix.Openat(dirfd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return fmt.Errorf("create temporary file in %s: %w", dir, err)
+	}
+	f := os.NewFile(uintptr(fd), filepath.Join(dir, tmp))
+	_, werr := f.Write(data)
+	if err := errors.Join(werr, f.Close()); err != nil {
+		_ = unix.Unlinkat(dirfd, tmp, 0)
+		return fmt.Errorf("write %s: %w", filepath.Join(dir, tmp), err)
+	}
+	if err := unix.Renameat(dirfd, tmp, dirfd, name); err != nil {
+		_ = unix.Unlinkat(dirfd, tmp, 0)
+		return fmt.Errorf("rename into %s: %w", filepath.Join(dir, name), err)
+	}
+	return nil
 }
 func attemptsOf(prev *ledgerRow) int {
 	if prev == nil {
