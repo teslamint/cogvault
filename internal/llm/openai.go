@@ -125,9 +125,9 @@ func (o *OpenAI) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 			return nil, fmt.Errorf("llm.Digest %s: output reached max_tokens %d", req.SourcePath, openAIMaxTokens)
 		}
 		if page := strings.TrimSpace(stripFence(choice.Message.Content)); page != "" {
-			if isCancellationReply(page) {
+			if notice, ok := cancellationReply(page); ok {
 				// Retrying the same request produced a page, so it costs no attempt.
-				return nil, fmt.Errorf("llm.Digest %s: model replied with a cancellation notice %q: %w", req.SourcePath, page, ErrTransient)
+				return nil, fmt.Errorf("llm.Digest %s: model replied with a cancellation notice %q: %w", req.SourcePath, notice, ErrTransient)
 			}
 			return &DigestResult{PageContent: page}, nil
 		}
@@ -141,16 +141,17 @@ func (o *OpenAI) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 // mid-conversation.)", and "(cancelled)".
 var cancellationNotice = regexp.MustCompile(`(?i)^\(cancel{1,2}ed(?: by you mid-[a-z]+)?\.?(?: sorry!?)?\)$`)
 
-// isCancellationReply reports a reply that ends in a cancellation notice line
-// and has no frontmatter: the whole reply is the notice, or the model echoed
-// its instructions first. A page with frontmatter that ends in the notice, or
+// cancellationReply returns the notice line of a reply that ends in a
+// cancellation notice and has no frontmatter: the whole reply is the notice, or
+// the model echoed its instructions first. Only the line is returned, so the
+// stored error stays short. A page with frontmatter that ends in the notice, or
 // text that mentions it inside a line, is not a cancellation.
-func isCancellationReply(page string) bool {
+func cancellationReply(page string) (string, bool) {
 	if strings.HasPrefix(page, "---") {
-		return false
+		return "", false
 	}
-	last := page[strings.LastIndex(page, "\n")+1:]
-	return cancellationNotice.MatchString(strings.TrimSpace(last))
+	last := strings.TrimSpace(page[strings.LastIndex(page, "\n")+1:])
+	return last, cancellationNotice.MatchString(last)
 }
 
 func CheckOpenAIReady(ctx context.Context, baseURL, model, apiKey string) error {

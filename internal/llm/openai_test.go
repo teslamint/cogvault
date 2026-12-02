@@ -147,6 +147,24 @@ func TestOpenAIDigestCancellationNoticeTransient(t *testing.T) {
 	}
 }
 
+// The echoed paragraph can be long; the error (stored as the ledger's
+// last_error) must quote only the notice line.
+func TestOpenAIDigestCancellationErrorQuotesOnlyNotice(t *testing.T) {
+	echo := strings.Repeat("You are acting as the wiki_write tool. ", 200)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"finish_reason": "stop", "message": map[string]string{"content": echo + "\n\n(cancelled by you mid-task)"}}}})
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+	_, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourcePath: "/x.pdf", SourceText: "x"})
+	if err == nil || !errors.Is(err, ErrTransient) {
+		t.Fatalf("err=%v; want transient", err)
+	}
+	if strings.Contains(err.Error(), "wiki_write") || !strings.Contains(err.Error(), `"(cancelled by you mid-task)"`) {
+		t.Fatalf("err=%q; want only the notice line quoted", err)
+	}
+}
+
 func TestOpenAIHTTPClassification(t *testing.T) {
 	for _, tc := range []struct {
 		code      int
