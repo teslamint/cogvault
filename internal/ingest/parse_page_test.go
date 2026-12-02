@@ -73,6 +73,11 @@ func TestCheckPageReportsWhyAPageIsRejected(t *testing.T) {
 		// the blank line may still be frontmatter.
 		{"hashtag after blank line", "---\ntitle: T\n\n#tag\nusage_terms: invalid\n", "missing frontmatter or title"},
 		{"seven hashes after blank line", "---\ntitle: T\n\n####### x\n", "missing frontmatter or title"},
+		// Not a repair target: "# note" is an ATX heading in Markdown but also a
+		// YAML comment, so keys after it may still be frontmatter; closing before
+		// it would move usage_terms out of the validated metadata.
+		{"heading-like comment then a key", "---\ntitle: T\n\n# note\nusage_terms: invalid\n\n## Summary\nbody\n", "missing frontmatter or title"},
+		{"two heading-like comments then a key", "---\ntitle: T\n\n# a\n\n## b\nusage_terms: invalid\n\n## Summary\nbody\n", "missing frontmatter or title"},
 		{"indented code hash after blank line", "---\ntitle: T\n\n    # x\n", "missing frontmatter or title"},
 		// Not a repair target: a later --- may be the real close, so the
 		// heading-like line after the blank line may be a YAML comment.

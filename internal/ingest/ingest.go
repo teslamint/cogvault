@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -1157,8 +1158,11 @@ func checkPageExact(content string) (map[string]any, string, []byte, error) {
 //     `---`: the text and the fence are dropped, keeping llm.FenceBody;
 //   - frontmatter with no `---` line after the opening one: a closing `---`
 //     is inserted at the first blank line, but only when the next non-blank
-//     line is an ATX heading (isATXHeading). A page with any later `---` is left alone,
-//     because that line may be the real close.
+//     line is an ATX heading (isATXHeading) and the first line after the
+//     headings and blank lines there is not a `key:` line. An ATX heading is
+//     also a YAML comment, so a key right after it may be a frontmatter key
+//     that the close would move into the body. A page with any later `---` is
+//     left alone, because that line may be the real close.
 //
 // The page is stored from the parsed metadata, so a repair never reaches disk
 // as written by the model.
@@ -1204,7 +1208,7 @@ func closeFrontmatter(lines []string) ([]string, bool) {
 		for next < len(lines) && strings.TrimSpace(lines[next]) == "" {
 			next++
 		}
-		if next == len(lines) || !isATXHeading(lines[next]) {
+		if next == len(lines) || !isATXHeading(lines[next]) || keyAfterComments(lines[next:]) {
 			return nil, false
 		}
 		closed := make([]string, 0, len(lines)+1)
@@ -1213,6 +1217,20 @@ func closeFrontmatter(lines []string) ([]string, bool) {
 		return append(closed, lines[i:]...), true
 	}
 	return nil, false
+}
+
+var yamlKeyLine = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*:(\s|$)`)
+
+// keyAfterComments reports whether the first line of lines that is neither
+// blank nor an ATX heading has the shape of a top-level YAML key.
+func keyAfterComments(lines []string) bool {
+	for _, line := range lines {
+		if strings.TrimSpace(line) == "" || isATXHeading(line) {
+			continue
+		}
+		return yamlKeyLine.MatchString(line)
+	}
+	return false
 }
 
 // isATXHeading reports whether line is a CommonMark ATX heading: at most three
