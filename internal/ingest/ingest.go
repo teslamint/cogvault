@@ -1113,8 +1113,22 @@ var errNoTitle = errors.New("page missing frontmatter or title")
 
 // checkPage validates a generated page and says why it is rejected. A YAML
 // error is reported as such instead of as a missing frontmatter, so the
-// attention report shows the real cause.
+// attention report shows the real cause. A page that fails is checked once
+// more after repairEnvelope; the original error is reported if that fails too.
 func checkPage(content string) (map[string]any, string, []byte, error) {
+	fm, title, body, err := checkPageExact(content)
+	if err == nil {
+		return fm, title, body, nil
+	}
+	if repaired, ok := repairEnvelope(content); ok {
+		if fm, title, body, rerr := checkPageExact(repaired); rerr == nil {
+			return fm, title, body, nil
+		}
+	}
+	return nil, "", nil, err
+}
+
+func checkPageExact(content string) (map[string]any, string, []byte, error) {
 	fm, body, err := terms.Parse([]byte(content))
 	if err != nil {
 		repaired, ok := quoteTitleLine(content)
@@ -1135,6 +1149,29 @@ func checkPage(content string) (map[string]any, string, []byte, error) {
 		return nil, "", nil, errNoTitle
 	}
 	return fm, title, body, nil
+}
+
+// repairEnvelope fixes an envelope mistake seen in local-model replies
+// (2026-12-03), and reports whether it changed anything: in a reply that does
+// not start with `---`, the text before the first code fence and the fence
+// are dropped, keeping llm.FenceBody. A frontmatter with no closing `---` is
+// not repaired: where it ends cannot be told apart from frontmatter keys, so a
+// guessed close could move keys such as usage_terms out of the validated
+// metadata.
+//
+// The page is stored from the parsed metadata, so a repair never reaches disk
+// as written by the model.
+func repairEnvelope(content string) (string, bool) {
+	lines := strings.Split(content, "\n")
+	if len(lines) == 0 || strings.TrimSpace(lines[0]) == "---" {
+		return "", false
+	}
+	for i, line := range lines {
+		if llm.IsFence(line) {
+			return strings.Join(llm.FenceBody(line, lines[i+1:]), "\n"), true
+		}
+	}
+	return "", false
 }
 
 // quoteTitleLine rewrites the frontmatter `title:` line so its whole remainder

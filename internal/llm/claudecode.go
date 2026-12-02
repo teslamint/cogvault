@@ -306,19 +306,84 @@ func lastResultEvent(events []resultEvent) (resultEvent, bool) {
 	return resultEvent{}, false
 }
 
-// stripFence removes one optional leading fence line (``` or ```<lang>) and a
-// matching trailing ``` line; the CLI wraps output inconsistently (U1 spike).
+// stripFence removes one optional leading fence line (``` or ```<lang>) and
+// the fence that closes it, with any text after it (FenceBody); the CLI and
+// local models wrap output inconsistently (U1 spike, 2026-12-03 replies).
+// Only blank lines are removed before the fence check, so an indented first
+// line is judged with its indentation. An indented ``` first line is indented
+// code, not an envelope; it is returned with that indentation, so ingest does
+// not take it for an envelope either. Any other reply is trimmed.
 func stripFence(s string) string {
-	s = strings.TrimSpace(s)
-	lines := strings.Split(s, "\n")
-	if len(lines) < 2 || !strings.HasPrefix(strings.TrimSpace(lines[0]), "```") {
-		return s
+	lines := strings.Split(strings.TrimRight(s, " \t\r\n"), "\n")
+	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
 	}
-	lines = lines[1:]
-	if n := len(lines); n > 0 && strings.TrimSpace(lines[n-1]) == "```" {
-		lines = lines[:n-1]
+	if len(lines) == 0 {
+		return ""
+	}
+	if IsFence(lines[0]) {
+		if len(lines) < 2 {
+			return strings.TrimSpace(lines[0])
+		}
+		return strings.TrimSpace(strings.Join(FenceBody(lines[0], lines[1:]), "\n"))
+	}
+	if strings.HasPrefix(strings.TrimSpace(lines[0]), "```") {
+		return strings.Join(lines, "\n")
 	}
 	return strings.TrimSpace(strings.Join(lines, "\n"))
+}
+
+// FenceBody returns the lines inside a fenced block that opens with opener,
+// given the lines after it. Fence lines follow CommonMark (at most three
+// leading spaces, three or more backticks): a fence with an info string opens
+// an inner block that only a bare fence at least as long closes, and a bare
+// fence shorter than opener is content. Which of the remaining bare fences
+// closes the envelope is a heuristic for model replies, not CommonMark: bare
+// inner blocks are assumed to come in pairs, so an odd number means the last
+// one closes, and it and everything after it are dropped; an even number (zero
+// included) means the envelope is unclosed, and all lines are kept.
+func FenceBody(opener string, lines []string) []string {
+	outer, _ := fenceRun(opener)
+	inner, last, count := 0, -1, 0
+	for i, line := range lines {
+		n, info := fenceRun(line)
+		switch {
+		case n == 0:
+		case inner > 0:
+			if info == "" && n >= inner {
+				inner = 0
+			}
+		case info != "":
+			inner = n
+		case n >= outer:
+			last, count = i, count+1
+		}
+	}
+	if count%2 == 1 {
+		return lines[:last]
+	}
+	return lines
+}
+
+// IsFence reports whether line is a backtick fence line: at most three leading
+// spaces (a tab counts as more), then three or more backticks.
+func IsFence(line string) bool {
+	n, _ := fenceRun(line)
+	return n > 0
+}
+
+// fenceRun returns the backtick count of a fence line (0 when it is not one,
+// see IsFence) and the info string after them.
+func fenceRun(line string) (int, string) {
+	rest := strings.TrimLeft(line, " ")
+	if len(line)-len(rest) > 3 {
+		return 0, ""
+	}
+	n := len(rest) - len(strings.TrimLeft(rest, "`"))
+	if n < 3 {
+		return 0, ""
+	}
+	return n, strings.TrimSpace(rest[n:])
 }
 
 func sourceTypePhrase(ext string) string {

@@ -326,3 +326,45 @@ func TestOpenAIDigestNoUsableChoiceKeepsRaw(t *testing.T) {
 		t.Fatalf("res=%+v; want only Raw set to the response body", res)
 	}
 }
+
+// The opening fence is the first line, so the adapter strips the envelope and
+// ingest never sees it: the closing fence and text after it must go too, and
+// a code block inside the page must stay.
+func TestOpenAIDigestStripsFenceWithTrailingText(t *testing.T) {
+	for _, tc := range []struct{ content, want string }{
+		{"```markdown\n---\ntitle: T\n---\n\n## S\nbody\n```\nDone.", "---\ntitle: T\n---\n\n## S\nbody"},
+		{"```markdown\n---\ntitle: T\n---\n\n```go\nx\n```\ntail\n```\nDone.", "---\ntitle: T\n---\n\n```go\nx\n```\ntail"},
+		{"```markdown\n---\ntitle: T\n---\n\n```go\nx\n```\ntail", "---\ntitle: T\n---\n\n```go\nx\n```\ntail"},
+		{"```\n---\ntitle: T\n---\nbody\n```", "---\ntitle: T\n---\nbody"},
+		// A longer inner fence holds a shorter one as content; the outer block
+		// is never closed, so nothing after the inner block is cut.
+		{"`````markdown\n---\ntitle: T\n---\n````text\n```\nexample\n````\n## Important\nqualification", "---\ntitle: T\n---\n````text\n```\nexample\n````\n## Important\nqualification"},
+		// A bare inner block (no info string) is paired; the odd bare fence closes.
+		{"```\n---\ntitle: T\n---\n```\nplain\n```\ntail\n```\nDone.", "---\ntitle: T\n---\n```\nplain\n```\ntail"},
+		// Unclosed outer around a bare inner block: two bare fences, so nothing is cut.
+		{"```\n---\ntitle: T\n---\n```\nplain\n```\ntail", "---\ntitle: T\n---\n```\nplain\n```\ntail"},
+		// A bare fence shorter than the opener is content, not the close.
+		{"````\n---\ntitle: T\n---\nbody\n```\nkept", "---\ntitle: T\n---\nbody\n```\nkept"},
+		// Inside a ````-block, a bare ``` is content and does not end it; the
+		// ```` that does end it is followed by the real close.
+		{"```\n---\ntitle: T\n---\n````text\n```\nx\n````\nafter\n```\nDone.", "---\ntitle: T\n---\n````text\n```\nx\n````\nafter"},
+		// An info-string fence opens an inner block, so the bare fence after it
+		// closes that block, not the page; the following bare fence is the close.
+		{"```\n---\ntitle: T\n---\n```go\nx\n```\nafter\n```\nDone.", "---\ntitle: T\n---\n```go\nx\n```\nafter"},
+		// A fence indented four spaces is indented code, not a fence, so it
+		// cannot close the unclosed outer block.
+		{"```\n---\ntitle: T\n---\nbody\n    ```\n## Important\nqualification", "---\ntitle: T\n---\nbody\n    ```\n## Important\nqualification"},
+		// A leading tab is indentation to column 4 too.
+		{"```\n---\ntitle: T\n---\nbody\n\t```\n## Important\nqualification", "---\ntitle: T\n---\nbody\n\t```\n## Important\nqualification"},
+		// Up to three spaces still make a fence.
+		{"```\n---\ntitle: T\n---\nbody\n   ```\nDone.", "---\ntitle: T\n---\nbody"},
+	} {
+		body, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"finish_reason": "stop", "message": map[string]string{"content": tc.content}}}})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }))
+		res, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourceText: "x"})
+		srv.Close()
+		if err != nil || res.PageContent != tc.want {
+			t.Fatalf("content %q: page = %q err=%v, want %q", tc.content, res.PageContent, err, tc.want)
+		}
+	}
+}

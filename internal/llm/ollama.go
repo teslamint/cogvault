@@ -106,7 +106,7 @@ func (o *Ollama) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 		return nil, fmt.Errorf("llm.Digest %s: parse response: %w", req.SourcePath, err)
 	}
 
-	page := strings.TrimSpace(stripFence(result.Response))
+	page := stripFence(result.Response)
 	if page == "" {
 		return nil, fmt.Errorf("llm.Digest %s: empty response", req.SourcePath)
 	}

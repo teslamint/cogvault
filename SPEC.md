@@ -1917,7 +1917,22 @@ scan source dir (top level only, Lstat: skip dirs/symlinks)
     is reverted before this check is not detected for path inputs (PDF, any
     file the model reads itself); Claude-path markdown is also checked exactly
     when ingest reads its frontmatter
-  → validate page frontmatter from bytes (non-empty map + title); for a page
+  → validate page frontmatter from bytes (non-empty map + title). A page that
+    fails is validated once more after an envelope repair: in a reply that does
+    not start with `---`, text before the first code fence line is dropped with
+    that line, and the closing fence is found as in the adapters: a fence line
+    has at most three leading spaces and no leading tab, for the opening fence
+    too (the adapters judge a reply's first line with its indentation, and keep
+    an indented ``` first line as is, so it is rejected, not unwrapped); a fence
+    with an info string opens an
+    inner block that only a bare fence at least as long closes, and a bare
+    fence shorter than the opener is content; then, as a heuristic for model
+    replies (not CommonMark), an odd number of the other bare fences means the
+    last one closes the block and it and any text after it are dropped (an
+    even number means the block is unclosed and runs to the reply end). A
+    frontmatter with no closing `---` is not repaired, because where it ends
+    cannot be told apart from frontmatter keys. If the repair
+    fails too, the original error is reported; for a page
     rejected by validation (here, or by the usage-terms checks before the write),
     and for an `openai` reply with no usable choice,
     the backend's unmodified reply (HTTP response body or CLI stdout) is saved
