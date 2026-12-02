@@ -1211,6 +1211,10 @@ func TestRunUnparsableFrontmatterPermanentNoWrite(t *testing.T) {
 // directory first. It returns the response body and the path the reply is
 // saved to.
 func rejectedReplyRun(t *testing.T, prepare func(dir, saved string)) (raw []byte, saved string) {
+	return rejectedReplyRunNamed(t, "a.md", prepare)
+}
+
+func rejectedReplyRunNamed(t *testing.T, sourceName string, prepare func(dir, saved string)) (raw []byte, saved string) {
 	t.Helper()
 	raw = []byte(`{"choices":[{"finish_reason":"stop","message":{"content":"preamble\n` + "```yaml" + `\ntitle missing\n` + "```" + `\n"}}],"usage":{"completion_tokens":9}}`)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1219,7 +1223,7 @@ func rejectedReplyRun(t *testing.T, prepare func(dir, saved string)) (raw []byte
 	t.Cleanup(srv.Close)
 	h := newHarnessWith(t, []string{"md"}, okLLM(), func(c *config.Config) { c.LLM.MaxInputChars = 100 })
 	h.runner.llm = llm.NewOpenAI(srv.URL, "m", "")
-	src := h.write(t, "a.md", "one")
+	src := h.write(t, sourceName, "one")
 	hash := contentHash([]byte("one"))
 	pathID := fmt.Sprintf("%x", sha256.Sum256([]byte(src)))[:8]
 	dir := filepath.Join(filepath.Dir(h.dbPath), "rejected-replies")
@@ -1261,6 +1265,16 @@ func TestRunValidationFailureSavesRawOpenAIReply(t *testing.T) {
 	if info, err := os.Stat(filepath.Dir(saved)); err != nil || info.Mode().Perm() != 0o700 {
 		t.Fatalf("dir mode = %v err=%v, want 0700", info.Mode().Perm(), err)
 	}
+}
+
+// slugFor caps a slug at 220 bytes, which makes a 246-byte final name; the
+// temporary file must still fit the 255-byte file-name limit.
+func TestRunRejectedReplySavedForLongestSlug(t *testing.T) {
+	raw, saved := rejectedReplyRunNamed(t, strings.Repeat("a", 240)+".md", nil)
+	if n := len(filepath.Base(saved)); n != 246 {
+		t.Fatalf("final name length = %d, want 246 (220-byte slug)", n)
+	}
+	mustSaved(t, saved, raw)
 }
 
 func TestRunRejectedReplyReplacesSymlinkWithoutWritingThrough(t *testing.T) {

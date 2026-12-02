@@ -857,7 +857,9 @@ func writePrivateFile(dir, name string, data []byte) error {
 	if int(st.Uid) != os.Geteuid() || st.Mode&0o077 != 0 {
 		return fmt.Errorf("%s must be a directory owned by uid %d with no group or world access; found uid %d mode %o", dir, os.Geteuid(), st.Uid, st.Mode&0o777)
 	}
-	tmp := "." + name + "." + rand.Text() + ".tmp"
+	// Short and independent of name: a 220-byte slug already gives a 246-byte
+	// name, and the 255-byte file-name limit leaves no room to extend it.
+	tmp := ".tmp-" + rand.Text()
 	fd, err := unix.Openat(dirfd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
 		return fmt.Errorf("create temporary file in %s: %w", dir, err)
