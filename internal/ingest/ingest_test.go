@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -1211,12 +1212,17 @@ func TestRunUnparsableFrontmatterPermanentNoWrite(t *testing.T) {
 // directory first. It returns the response body and the path the reply is
 // saved to.
 func rejectedReplyRun(t *testing.T, prepare func(dir, saved string)) (raw []byte, saved string) {
-	return rejectedReplyRunNamed(t, "a.md", prepare)
+	return rejectedReplyRunNamed(t, "a.md", "preamble\n```yaml\ntitle missing\n```\n", prepare)
 }
 
-func rejectedReplyRunNamed(t *testing.T, sourceName string, prepare func(dir, saved string)) (raw []byte, saved string) {
+// rejectedReplyRunNamed is rejectedReplyRun with the source name and the
+// model's message content chosen by the caller.
+func rejectedReplyRunNamed(t *testing.T, sourceName, content string, prepare func(dir, saved string)) (raw []byte, saved string) {
 	t.Helper()
-	raw = []byte(`{"choices":[{"finish_reason":"stop","message":{"content":"preamble\n` + "```yaml" + `\ntitle missing\n` + "```" + `\n"}}],"usage":{"completion_tokens":9}}`)
+	raw, err := json.Marshal(map[string]any{"choices": []map[string]any{{"finish_reason": "stop", "message": map[string]string{"content": content}}}, "usage": map[string]int{"completion_tokens": 9}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(raw)
 	}))
@@ -1270,10 +1276,17 @@ func TestRunValidationFailureSavesRawOpenAIReply(t *testing.T) {
 // slugFor caps a slug at 220 bytes, which makes a 246-byte final name; the
 // temporary file must still fit the 255-byte file-name limit.
 func TestRunRejectedReplySavedForLongestSlug(t *testing.T) {
-	raw, saved := rejectedReplyRunNamed(t, strings.Repeat("a", 240)+".md", nil)
+	raw, saved := rejectedReplyRunNamed(t, strings.Repeat("a", 240)+".md", "preamble\n```yaml\ntitle missing\n```\n", nil)
 	if n := len(filepath.Base(saved)); n != 246 {
 		t.Fatalf("final name length = %d, want 246 (220-byte slug)", n)
 	}
+	mustSaved(t, saved, raw)
+}
+
+// A page that passes checkPage can still be rejected later for a malformed
+// usage_terms record; that reply is kept too.
+func TestRunRejectedReplySavedForMalformedUsageTerms(t *testing.T) {
+	raw, saved := rejectedReplyRunNamed(t, "a.md", "---\ntitle: T\ntype: source\nusage_terms: unknown\n---\n\nbody\n", nil)
 	mustSaved(t, saved, raw)
 }
 

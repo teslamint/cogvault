@@ -1917,8 +1917,9 @@ scan source dir (top level only, Lstat: skip dirs/symlinks)
     is reverted before this check is not detected for path inputs (PDF, any
     file the model reads itself); Claude-path markdown is also checked exactly
     when ingest reads its frontmatter
-  → validate page frontmatter from bytes (non-empty map + title); for a rejected
-    page the backend's unmodified reply (HTTP response body or CLI stdout) is saved
+  → validate page frontmatter from bytes (non-empty map + title); for a page
+    rejected by validation (here, or by the usage-terms checks before the write)
+    the backend's unmodified reply (HTTP response body or CLI stdout) is saved
     to `<dir(db_path)>/rejected-replies/<slug>-<hash12>-<path8>.raw`, where
     `<path8>` is the first 8 hex digits of the SHA-256 of the source path (never
     in the wiki). The directory is created 0700 and must be a real directory

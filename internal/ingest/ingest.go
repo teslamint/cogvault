@@ -543,11 +543,13 @@ func (r *Runner) digestOne(parent context.Context, entry scanEntry, hash, schema
 		slog.Info("ingest: unlinked targets missing from wiki", "page", page, "count", len(dropped))
 	}
 	if !validUsageTermsRecord(source) || !validUsageTermsRecord(fm) {
+		r.saveRejectedReply(entry.absPath, slug, hash, res.Raw)
 		r.recordFailure(entry, hash, origin, prev, report, "validate: malformed usage terms record", classPermanent)
 		return
 	}
 	saved, err := terms.Encode(fm, body)
 	if err != nil {
+		r.saveRejectedReply(entry.absPath, slug, hash, res.Raw)
 		r.recordFailure(entry, hash, origin, prev, report, "validate: usage terms normalization: "+err.Error(), classPermanent)
 		return
 	}
