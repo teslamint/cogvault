@@ -1921,12 +1921,14 @@ scan source dir (top level only, Lstat: skip dirs/symlinks)
     rejected by validation (here, or by the usage-terms checks before the write)
     the backend's unmodified reply (HTTP response body or CLI stdout) is saved
     to `<dir(db_path)>/rejected-replies/<slug>-<hash12>-<path8>.raw`, where
-    `<path8>` is the first 8 hex digits of the SHA-256 of the source path (never
-    in the wiki). The directory is created 0700 and must be a real directory
-    owned by the user with no group or world access, else nothing is saved. The
-    reply is written to a new 0600 temporary file renamed over the name, so a
-    retry replaces the file and a symlink there is never written through. A save
-    error is only logged
+    `<path8>` is the first 8 hex digits of the SHA-256 of the source path. The
+    directory is created 0700 and must be a real directory owned by the user with
+    no group or world access, and nothing is saved, or created, when the
+    directory or its parent resolves to `wiki_dir` or a directory under it,
+    including through symlinks (compared by device and inode). The reply is
+    written to a new 0600 temporary file renamed over the name, so a retry
+    replaces the file and a symlink there is never written through. A save error
+    is only logged and never changes the item's failure class
   → set `ingested_at` to the run's local date (YYYY-MM-DD), replacing any model value
   → drop model `archive_capture_ids`/`archive_object_id`; set them from the archive
     capture map only when its object ID matches these bytes (§9.16, experimental)

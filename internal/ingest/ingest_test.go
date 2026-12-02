@@ -1363,6 +1363,63 @@ func TestRunRejectedReplyRefusesLooseOrSymlinkedDir(t *testing.T) {
 	}
 }
 
+// SPEC §10.1 keeps rejected replies out of the wiki. A path check cannot see a
+// symlink, so the save must refuse a destination that resolves into the wiki,
+// and create nothing there.
+func TestWritePrivateFileRefusesDestinationInsideWiki(t *testing.T) {
+	private := func(t *testing.T, p string) {
+		t.Helper()
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("state parent is an alias into the wiki", func(t *testing.T) {
+		root := t.TempDir()
+		wiki := filepath.Join(root, "wiki")
+		private(t, filepath.Join(wiki, "state"))
+		alias := filepath.Join(root, "state-alias")
+		if err := os.Symlink(filepath.Join(wiki, "state"), alias); err != nil {
+			t.Fatal(err)
+		}
+		err := writePrivateFile(filepath.Join(alias, "rejected-replies"), "r.raw", []byte("x"), wiki)
+		if err == nil || !strings.Contains(err.Error(), "inside") {
+			t.Fatalf("err = %v, want refusal", err)
+		}
+		if entries, _ := os.ReadDir(filepath.Join(wiki, "state")); len(entries) != 0 {
+			t.Fatalf("wiki gained %v, want nothing created", entries)
+		}
+	})
+	t.Run("wiki is an alias to rejected-replies", func(t *testing.T) {
+		root := t.TempDir()
+		rejected := filepath.Join(root, "state", "rejected-replies")
+		private(t, rejected)
+		wikiAlias := filepath.Join(root, "wiki")
+		if err := os.Symlink(rejected, wikiAlias); err != nil {
+			t.Fatal(err)
+		}
+		err := writePrivateFile(rejected, "r.raw", []byte("x"), wikiAlias)
+		if err == nil || !strings.Contains(err.Error(), "inside") {
+			t.Fatalf("err = %v, want refusal", err)
+		}
+		if entries, _ := os.ReadDir(rejected); len(entries) != 0 {
+			t.Fatalf("rejected-replies gained %v, want nothing written", entries)
+		}
+	})
+	t.Run("unrelated wiki still saves", func(t *testing.T) {
+		root := t.TempDir()
+		private(t, filepath.Join(root, "state"))
+		private(t, filepath.Join(root, "wiki"))
+		dir := filepath.Join(root, "state", "rejected-replies")
+		if err := writePrivateFile(dir, "r.raw", []byte("x"), filepath.Join(root, "wiki")); err != nil {
+			t.Fatal(err)
+		}
+		mustSaved(t, filepath.Join(dir, "r.raw"), []byte("x"))
+	})
+}
+
 func TestRunValidPageSavesNoRejectedReply(t *testing.T) {
 	h := newHarness(t, []string{"md"}, okLLM())
 	h.write(t, "a.md", "one")

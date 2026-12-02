@@ -826,7 +826,7 @@ func (r *Runner) saveRejectedReply(sourcePath, slug, hash string, raw []byte) {
 	}
 	pathID := fmt.Sprintf("%x", sha256.Sum256([]byte(sourcePath)))[:8]
 	name := slug + "-" + hash[:12] + "-" + pathID + ".raw"
-	if err := writePrivateFile(config.RejectedRepliesDir(r.dbPath), name, raw); err != nil {
+	if err := writePrivateFile(config.RejectedRepliesDir(r.dbPath), name, raw, r.cfg.WikiDir); err != nil {
 		slog.Warn("ingest: could not save rejected reply", "source_hash_prefix", hash[:12], "error", err)
 	}
 }
@@ -836,13 +836,23 @@ func (r *Runner) saveRejectedReply(sourcePath, slug, hash string, raw []byte) {
 // real directory owned by this user with no group or world bits. The data goes
 // to a new 0600 temporary file that is renamed over name, so a symlink at name
 // is replaced, not written through, and an older file's looser mode is not
-// kept.
-func writePrivateFile(dir, name string, data []byte) error {
+// kept. Nothing is written when dir resolves to notWithin or a directory under
+// it, however either path is reached through symlinks.
+func writePrivateFile(dir, name string, data []byte, notWithin string) error {
+	var forbidden unix.Stat_t
+	if err := unix.Stat(notWithin, &forbidden); err != nil {
+		return fmt.Errorf("stat %s: %w", notWithin, err)
+	}
 	parent, err := unix.Open(filepath.Dir(dir), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", filepath.Dir(dir), err)
 	}
 	defer unix.Close(parent)
+	// Checked before Mkdirat, so a parent that resolves into the wiki gets no
+	// new directory there either.
+	if inside, err := dirWithin(parent, forbidden); err != nil || inside {
+		return refuseWithin(filepath.Dir(dir), notWithin, err)
+	}
 	base := filepath.Base(dir)
 	if err := unix.Mkdirat(parent, base, 0o700); err != nil && !errors.Is(err, unix.EEXIST) {
 		return fmt.Errorf("create %s: %w", dir, err)
@@ -852,6 +862,10 @@ func writePrivateFile(dir, name string, data []byte) error {
 		return fmt.Errorf("open %s: %w", dir, err)
 	}
 	defer unix.Close(dirfd)
+	// The parent is outside, so only dir itself can still be the wiki root.
+	if inside, err := dirWithin(dirfd, forbidden); err != nil || inside {
+		return refuseWithin(dir, notWithin, err)
+	}
 	var st unix.Stat_t
 	if err := unix.Fstat(dirfd, &st); err != nil {
 		return fmt.Errorf("stat %s: %w", dir, err)
@@ -877,6 +891,49 @@ func writePrivateFile(dir, name string, data []byte) error {
 		return fmt.Errorf("rename into %s: %w", filepath.Join(dir, name), err)
 	}
 	return nil
+}
+
+func refuseWithin(dir, notWithin string, err error) error {
+	if err != nil {
+		return fmt.Errorf("check %s against %s: %w", dir, notWithin, err)
+	}
+	return fmt.Errorf("%s resolves inside %s", dir, notWithin)
+}
+
+// dirWithin reports whether the directory open at fd is target or lies under
+// it, by walking ".." to the root and comparing device and inode. Unlike a
+// path comparison, this sees through symlinks and case-insensitive names.
+func dirWithin(fd int, target unix.Stat_t) (bool, error) {
+	cur, err := unix.Dup(fd)
+	if err != nil {
+		return false, err
+	}
+	for {
+		var st unix.Stat_t
+		if err := unix.Fstat(cur, &st); err != nil {
+			unix.Close(cur)
+			return false, err
+		}
+		if st.Dev == target.Dev && st.Ino == target.Ino {
+			unix.Close(cur)
+			return true, nil
+		}
+		up, err := unix.Openat(cur, "..", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		unix.Close(cur)
+		if err != nil {
+			return false, err
+		}
+		var ust unix.Stat_t
+		if err := unix.Fstat(up, &ust); err != nil {
+			unix.Close(up)
+			return false, err
+		}
+		if ust.Dev == st.Dev && ust.Ino == st.Ino {
+			unix.Close(up)
+			return false, nil
+		}
+		cur = up
+	}
 }
 func attemptsOf(prev *ledgerRow) int {
 	if prev == nil {
