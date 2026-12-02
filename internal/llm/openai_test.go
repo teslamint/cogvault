@@ -351,6 +351,11 @@ func TestOpenAIDigestStripsFenceWithTrailingText(t *testing.T) {
 		// An info-string fence opens an inner block, so the bare fence after it
 		// closes that block, not the page; the following bare fence is the close.
 		{"```\n---\ntitle: T\n---\n```go\nx\n```\nafter\n```\nDone.", "---\ntitle: T\n---\n```go\nx\n```\nafter"},
+		// A fence indented four spaces is indented code, not a fence, so it
+		// cannot close the unclosed outer block.
+		{"```\n---\ntitle: T\n---\nbody\n    ```\n## Important\nqualification", "---\ntitle: T\n---\nbody\n    ```\n## Important\nqualification"},
+		// Up to three spaces still make a fence.
+		{"```\n---\ntitle: T\n---\nbody\n   ```\nDone.", "---\ntitle: T\n---\nbody"},
 	} {
 		body, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"finish_reason": "stop", "message": map[string]string{"content": tc.content}}}})
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }))

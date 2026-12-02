@@ -319,13 +319,14 @@ func stripFence(s string) string {
 }
 
 // FenceBody returns the lines inside a fenced block that opens with opener,
-// given the lines after it. Following CommonMark, a fence with an info string
-// opens an inner block that only a bare fence at least as long closes, and a
-// bare fence shorter than opener is content. The remaining bare fences, at
-// least as long as opener and outside an inner block, are either the close or
-// bare inner blocks, which come in pairs: an odd number means the last one
-// closes, and it and everything after it are dropped; an even number (zero
-// included) means the block is unclosed, and all lines are kept.
+// given the lines after it. Fence lines follow CommonMark (at most three
+// leading spaces, three or more backticks): a fence with an info string opens
+// an inner block that only a bare fence at least as long closes, and a bare
+// fence shorter than opener is content. Which of the remaining bare fences
+// closes the envelope is a heuristic for model replies, not CommonMark: bare
+// inner blocks are assumed to come in pairs, so an odd number means the last
+// one closes, and it and everything after it are dropped; an even number (zero
+// included) means the envelope is unclosed, and all lines are kept.
 func FenceBody(opener string, lines []string) []string {
 	outer, _ := fenceRun(opener)
 	inner, last, count := 0, -1, 0
@@ -349,10 +350,15 @@ func FenceBody(opener string, lines []string) []string {
 	return lines
 }
 
-// fenceRun returns the backtick count of a fence line (0 when it is not one,
-// that is, fewer than 3 backticks) and the info string after them.
+// fenceRun returns the backtick count of a fence line (0 when it is not one:
+// more than three leading spaces, or fewer than 3 backticks) and the info
+// string after them.
 func fenceRun(line string) (int, string) {
-	line = strings.TrimSpace(line)
+	rest := strings.TrimLeft(line, " ")
+	if len(line)-len(rest) > 3 {
+		return 0, ""
+	}
+	line = strings.TrimSpace(rest)
 	n := len(line) - len(strings.TrimLeft(line, "`"))
 	if n < 3 {
 		return 0, ""
