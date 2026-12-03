@@ -144,6 +144,14 @@ func (o *OpenAI) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 // mid-conversation.)", and "(cancelled)".
 var cancellationNotice = regexp.MustCompile(`(?i)^\(cancel{1,2}ed(?: by you mid-[a-z]+)?\.?(?: sorry!?)?\)$`)
 
+// cancellationNoticeLong matches the one observed notice with a second
+// sentence: "(canceled by you mid-turn. You may have said stop or taken an
+// action that interfered with the generation of tokens.)". The "by you
+// mid-<word>." part is required here, and no other second sentence is
+// accepted: other text stays a permanent failure, so it consumes attempts
+// instead of retrying forever.
+var cancellationNoticeLong = regexp.MustCompile(`(?i)^\(cancel{1,2}ed by you mid-[a-z]+\. you may have said stop or taken an action that interfered with the generation of tokens\.\)$`)
+
 // cancellationReply returns the notice line of a reply that ends in a
 // cancellation notice and has no frontmatter: the whole reply is the notice, or
 // the model echoed its instructions first. Only the line is returned, so the
@@ -154,7 +162,7 @@ func cancellationReply(page string) (string, bool) {
 		return "", false
 	}
 	last := strings.TrimSpace(page[strings.LastIndex(page, "\n")+1:])
-	return last, cancellationNotice.MatchString(last)
+	return last, cancellationNotice.MatchString(last) || cancellationNoticeLong.MatchString(last)
 }
 
 func CheckOpenAIReady(ctx context.Context, baseURL, model, apiKey string) error {
