@@ -141,8 +141,12 @@ func (o *OpenAI) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 // cancellationNotice matches a line that only claims the generation was
 // cancelled, as observed from a local model: "(canceled by you mid-generation.
 // Sorry!)", "(cancelled by you mid-task.)", "(cancelled by you
-// mid-conversation.)", and "(cancelled)".
-var cancellationNotice = regexp.MustCompile(`(?i)^\(cancel{1,2}ed(?: by you mid-[a-z]+)?\.?(?: sorry!?)?\)$`)
+// mid-conversation.)", "(cancelled)", and "(canceled by you mid-turn. You may
+// have said stop or taken an action that interfered with the generation of
+// tokens.)". Only these exact second sentences are accepted: any other text
+// after the notice stays a permanent failure, so it consumes attempts instead
+// of retrying forever.
+var cancellationNotice = regexp.MustCompile(`(?i)^\(cancel{1,2}ed(?: by you mid-[a-z]+)?\.?(?: sorry!?| you may have said stop or taken an action that interfered with the generation of tokens\.)?\)$`)
 
 // cancellationReply returns the notice line of a reply that ends in a
 // cancellation notice and has no frontmatter: the whole reply is the notice, or

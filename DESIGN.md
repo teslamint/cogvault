@@ -274,7 +274,10 @@ A reply (after fence stripping) without frontmatter whose last line only says
 the generation was cancelled, such as `(canceled by you mid-generation. Sorry!)`,
 is transient: a local model returned it with HTTP 200 and `finish_reason:
 "stop"`, alone or after an echoed instruction paragraph, and the same request
-produced a valid page on a later try. A page with frontmatter, or text that
+produced a valid page on a later try. Only the observed notice forms match,
+including the second sentence `You may have said stop or taken an action that
+interfered with the generation of tokens.`; any other text after the notice is
+permanent, so it consumes attempts. A page with frontmatter, or text that
 mentions the notice inside a line, is returned unchanged.
 
 The ingest runner appends common source-fidelity guidance to the schema text
