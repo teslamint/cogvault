@@ -136,6 +136,9 @@ func TestOpenAIDigestCancellationNoticeTransient(t *testing.T) {
 		// stay permanent so it consumes attempts instead of retrying forever.
 		{"(canceled by you mid-turn. The page body follows below.)", false},
 		{"## Summary\nbody\n\n(canceled by you mid-turn. Here is more.)", false},
+		// The second sentence requires the "by you mid-<word>." part before it.
+		{"(canceled You may have said stop or taken an action that interfered with the generation of tokens.)", false},
+		{"(canceled by you mid-turn You may have said stop or taken an action that interfered with the generation of tokens.)", false},
 		{"---\ntitle: Notes\n---\n\n(cancelled by you mid-task.)", false},
 		{"The talk was (cancelled by you mid-task.) and resumed.", false},
 	} {
