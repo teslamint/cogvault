@@ -17,9 +17,10 @@ import (
 const (
 	openAIReadyTimeout = 10 * time.Second
 	openAIResponseCap  = 1 << 20
-	// openAIMaxTokens bounds one page. Observed pages used 600-1,300 tokens;
-	// an unbounded reasoning model generated 40,000 tokens without a page.
-	openAIMaxTokens = 4096
+	// openAIMaxTokens bounds one page. Observed pages used 600-1,300 tokens,
+	// but long sources reached a 4,096 cap (2026-12-04); an unbounded
+	// reasoning model generated 40,000 tokens without a page.
+	openAIMaxTokens = 16384
 )
 
 type OpenAI struct {

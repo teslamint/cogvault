@@ -2199,7 +2199,7 @@ Tesseract, and `eng`/`kor` language data at runtime. For `openai`, `.md`,
 `.markdown`, and `.txt` sources are sent verbatim; they must be valid UTF-8 and
 at most `max_input_chars` runes, otherwise the file fails permanently and is
 never truncated. Each `openai` digest request
-sends `reasoning_effort: "none"` and `max_tokens: 4096`; a response with
+sends `reasoning_effort: "none"` and `max_tokens: 16384`; a response with
 `finish_reason: "length"` is a permanent failure.
 
 ---

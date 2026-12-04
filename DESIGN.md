@@ -258,7 +258,7 @@ parse failure.
 
 `openai` POSTs `<base_url>/chat/completions` (non-streaming) with the schema as
 the system message and the extracted source text as the user message. It sends
-`reasoning_effort: "none"` and `max_tokens: 4096`: with reasoning enabled, a
+`reasoning_effort: "none"` and `max_tokens: 16384`: with reasoning enabled, a
 local reasoning model (Strata `iq3_s`) generated up to 40,000 tokens without a
 page, past both Strata's 300 s gateway wall (HTTP 502, transient) and the digest
 budget. `finish_reason: "length"` is permanent, because the same input and cap
