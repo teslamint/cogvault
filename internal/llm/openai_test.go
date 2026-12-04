@@ -98,8 +98,8 @@ func TestOpenAIDigestPostsCompleteTextAndMetadata(t *testing.T) {
 	if got["reasoning_effort"] != "none" {
 		t.Fatalf("reasoning_effort=%v", got["reasoning_effort"])
 	}
-	if n, ok := got["max_tokens"].(float64); !ok || n <= 0 {
-		t.Fatalf("max_tokens=%v", got["max_tokens"])
+	if n, ok := got["max_tokens"].(float64); !ok || n != 16384 {
+		t.Fatalf("max_tokens=%v, want 16384", got["max_tokens"])
 	}
 }
 
