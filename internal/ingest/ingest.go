@@ -133,12 +133,18 @@ func (r *Runner) scanWikiPages() ([]string, error) {
 
 // DigestProfile returns the retry identity for a digest configuration.
 // ExtractionContractVersion is included because text-mode provider input is
-// produced by the local extractor rather than sent as a raw PDF.
+// produced by the local extractor rather than sent as a raw PDF. The openai
+// reply contract is included because a new reply format can pass where the
+// old one failed.
 func DigestProfile(cfg *config.Config) string {
 	if cfg == nil {
 		return ""
 	}
-	return fmt.Sprintf("%s|%s|%s|%d|%s", cfg.LLM.Backend, cfg.LLM.Model, strings.TrimRight(cfg.LLM.BaseURL, "/"), cfg.LLM.MaxInputChars, extract.ExtractionContractVersion)
+	profile := fmt.Sprintf("%s|%s|%s|%d|%s", cfg.LLM.Backend, cfg.LLM.Model, strings.TrimRight(cfg.LLM.BaseURL, "/"), cfg.LLM.MaxInputChars, extract.ExtractionContractVersion)
+	if cfg.LLM.Backend == "openai" {
+		profile += "|" + llm.OpenAIOutputContract
+	}
+	return profile
 }
 func (r *Runner) digestProfile() string {
 	return DigestProfile(r.cfg)

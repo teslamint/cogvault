@@ -3318,6 +3318,37 @@ func (m *mockExtractor) Extract(context.Context, string) (string, error) {
 	return m.text, m.err
 }
 
+// Items exhausted under the markdown reply format must be retried once the
+// openai adapter asks for page JSON, so the reply contract is part of the
+// openai digest profile.
+func TestRunRetriesItemExhaustedUnderPreviousOpenAIReplyFormat(t *testing.T) {
+	m := &mockLLM{fn: func(llm.DigestRequest) (*llm.DigestResult, error) {
+		return &llm.DigestResult{PageContent: validPage("Retried")}, nil
+	}}
+	h := newHarness(t, []string{"md"}, m)
+	h.runner.cfg.LLM.Backend = "openai"
+	h.runner.cfg.LLM.Model = "fixed-model"
+	h.runner.cfg.LLM.BaseURL = "http://127.0.0.1:1"
+	h.runner.cfg.LLM.MaxInputChars = 100
+	src := h.write(t, "note.md", "content")
+	c := h.runner.cfg.LLM
+	before := fmt.Sprintf("%s|%s|%s|%d|%s", c.Backend, c.Model, c.BaseURL, c.MaxInputChars, extract.ExtractionContractVersion)
+	if err := h.runner.ledger.upsert(ledgerRow{
+		sourcePath: src, contentHash: contentHash([]byte("content")), sourceDir: h.srcDir,
+		status: "failed", attempts: maxAttempts, lastError: "validate: page missing frontmatter or title",
+		llmModel: c.Model, digestProfile: before,
+	}); err != nil {
+		t.Fatalf("seed ledger: %v", err)
+	}
+	rep, err := h.runner.Run(context.Background(), RunOptions{Origin: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Digested != 1 || len(m.requests) != 1 {
+		t.Fatalf("report=%+v llm calls=%d, want the exhausted item retried", rep, len(m.requests))
+	}
+}
+
 func TestRunProfileChangeRetriesExhaustedFailureAndNotifiesOncePerProfile(t *testing.T) {
 	for _, change := range []struct {
 		name  string
