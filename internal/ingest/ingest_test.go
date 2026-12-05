@@ -3320,9 +3320,15 @@ func (m *mockExtractor) Extract(context.Context, string) (string, error) {
 
 // Items exhausted under the markdown reply format must be retried once the
 // openai adapter asks for page JSON, so the reply contract is part of the
-// openai digest profile.
+// openai digest profile. A transient failure on that retry must not use it
+// up: the row keeps its old profile, so the next run tries again.
 func TestRunRetriesItemExhaustedUnderPreviousOpenAIReplyFormat(t *testing.T) {
+	calls := 0
 	m := &mockLLM{fn: func(llm.DigestRequest) (*llm.DigestResult, error) {
+		calls++
+		if calls == 1 {
+			return nil, fmt.Errorf("HTTP 503: %w", llm.ErrTransient)
+		}
 		return &llm.DigestResult{PageContent: validPage("Retried")}, nil
 	}}
 	h := newHarness(t, []string{"md"}, m)
@@ -3340,12 +3346,14 @@ func TestRunRetriesItemExhaustedUnderPreviousOpenAIReplyFormat(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed ledger: %v", err)
 	}
-	rep, err := h.runner.Run(context.Background(), RunOptions{Origin: "test"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rep.Digested != 1 || len(m.requests) != 1 {
-		t.Fatalf("report=%+v llm calls=%d, want the exhausted item retried", rep, len(m.requests))
+	for run, want := range []int{0, 1} {
+		rep, err := h.runner.Run(context.Background(), RunOptions{Origin: "test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Digested != want || calls != run+1 {
+			t.Fatalf("run %d: report=%+v llm calls=%d, want the exhausted item retried", run+1, rep, calls)
+		}
 	}
 }
 

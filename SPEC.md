@@ -2084,8 +2084,9 @@ until its `digest_profile` or source content changes, which activates the
 retry gate. `digest_profile` encodes backend, model, canonical base URL,
 `max_input_chars`, extraction-contract version, and, for `openai`, the reply
 contract (`json-page-v1`); changing any part makes a
-prior failed or refused row retryable. A legacy row with an empty profile is
-retryable once under the current profile.
+prior failed or refused row retryable. A transient or infra failure keeps the
+row's previous profile, so it does not use up that retry. A legacy row with an
+empty profile is retryable once under the current profile.
 
 ### 10.7 Behavior constants and promoted knobs
 

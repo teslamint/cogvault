@@ -622,10 +622,18 @@ func (r *Runner) recordFailure(entry scanEntry, hash, origin string, prev *ledge
 	if class == classRefused {
 		status = "refused"
 	}
-	if err := r.ledger.upsert(ledgerRow{sourcePath: entry.absPath, contentHash: hash, sourceDir: entry.sourceDir, digestedAt: r.now().UTC().Format(time.RFC3339Nano), status: status, attempts: attempts, lastError: msg, runOrigin: origin, llmModel: r.cfg.LLM.Model, digestProfile: r.digestProfile()}); err != nil {
+	profile := r.digestProfile()
+	// A transient or infra failure says nothing about the new profile, so the
+	// row keeps the profile it was exhausted under; otherwise an exhausted row
+	// retried after a profile change would read as exhausted under the new
+	// profile and never be retried again.
+	recorded := profile
+	if prev != nil && (class == classTransient || class == classInfra) {
+		recorded = prev.digestProfile
+	}
+	if err := r.ledger.upsert(ledgerRow{sourcePath: entry.absPath, contentHash: hash, sourceDir: entry.sourceDir, digestedAt: r.now().UTC().Format(time.RFC3339Nano), status: status, attempts: attempts, lastError: msg, runOrigin: origin, llmModel: r.cfg.LLM.Model, digestProfile: recorded}); err != nil {
 		slog.Error("recordFailure: ledger upsert", "path", entry.absPath, "error", err)
 	}
-	profile := r.digestProfile()
 	legacy := prev != nil && prev.digestProfile == "" && prev.llmModel == r.cfg.LLM.Model
 	if class == classPermanent && attempts >= maxAttempts && (prev == nil || (!legacy && (prev.digestProfile != profile || prev.attempts < maxAttempts)) || (legacy && prev.attempts < maxAttempts)) {
 		report.NewAttention = append(report.NewAttention, FileResult{Path: entry.absPath, Action: actionFailed, Error: msg})
