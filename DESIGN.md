@@ -257,7 +257,20 @@ errors are transient, and the response is fence-stripped with the same
 parse failure.
 
 `openai` POSTs `<base_url>/chat/completions` (non-streaming) with the schema as
-the system message and the extracted source text as the user message. It sends
+the system message and the extracted source text as the user message. It asks
+for a strict `response_format` JSON schema and renders the page itself, so the
+model never writes frontmatter or section headings: in the markdown format, a
+local 4B model often omitted the frontmatter, wrapped it in fences, or renamed
+the required sections. In a 29-source eval (2026-12-04), the markdown request
+passed validation for 21 sources and kept all three required headings on 1 page;
+the JSON request passed 28 and 29 of 29 with all headings. That eval also showed
+summaries as short as 124 characters and summaries in Chinese, so the schema
+requires a 400-character `summary` and the instruction asks for Korean text.
+`usage_terms` is nullable and kept only with a quote found in the source,
+because a required record was filled with invented terms for 24 of 28 pages.
+The adapter re-checks the reply, since a server may ignore `response_format`.
+The reply contract is part of the `openai` digest profile, so items exhausted
+under the markdown format retry once. It sends
 `reasoning_effort: "none"` and `max_tokens: 16384`: with reasoning enabled, a
 local reasoning model (Strata `iq3_s`) generated up to 40,000 tokens without a
 page, past both Strata's 300 s gateway wall (HTTP 502, transient) and the digest
@@ -270,15 +283,15 @@ permanent, and its body is returned with the error so ingest can save it as a
 rejected reply. A configured `llm.api_key` is sent as
 `Authorization: Bearer <api_key>` on both the `/models` readiness check and the
 digest request; without it, neither request carries an `Authorization` header.
-A reply (after fence stripping) without frontmatter whose last line only says
-the generation was cancelled, such as `(canceled by you mid-generation. Sorry!)`,
+A non-JSON reply (after fence stripping) without frontmatter whose last line
+only says the generation was cancelled, such as
+`(canceled by you mid-generation. Sorry!)`,
 is transient: a local model returned it with HTTP 200 and `finish_reason:
 "stop"`, alone or after an echoed instruction paragraph, and the same request
 produced a valid page on a later try. Only the observed notice forms match,
 including the second sentence `You may have said stop or taken an action that
 interfered with the generation of tokens.`; any other text after the notice is
-permanent, so it consumes attempts. A page with frontmatter, or text that
-mentions the notice inside a line, is returned unchanged.
+permanent, so it consumes attempts. Any other non-JSON reply is permanent.
 
 The ingest runner appends common source-fidelity guidance to the schema text
 passed to every adapter, retaining each backend's existing text/path input

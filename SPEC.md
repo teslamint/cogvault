@@ -2082,9 +2082,11 @@ Existing ledger rows are not migrated when refusal classification changes. A
 historical generic API failure already recorded as `refused` remains terminal
 until its `digest_profile` or source content changes, which activates the
 retry gate. `digest_profile` encodes backend, model, canonical base URL,
-`max_input_chars`, and extraction-contract version; changing any part makes a
-prior failed or refused row retryable. A legacy row with an empty profile is
-retryable once under the current profile.
+`max_input_chars`, extraction-contract version, and, for `openai`, the reply
+contract (`json-page-v1`); changing any part makes a
+prior failed or refused row retryable. A transient or infra failure keeps the
+row's previous profile, so it does not use up that retry. A legacy row with an
+empty profile is retryable once under the current profile.
 
 ### 10.7 Behavior constants and promoted knobs
 
@@ -2199,7 +2201,24 @@ Tesseract, and `eng`/`kor` language data at runtime. For `openai`, `.md`,
 `.markdown`, and `.txt` sources are sent verbatim; they must be valid UTF-8 and
 at most `max_input_chars` runes, otherwise the file fails permanently and is
 never truncated. Each `openai` digest request
-sends `reasoning_effort: "none"` and `max_tokens: 16384`; a response with
+sends `reasoning_effort: "none"`, `max_tokens: 16384`, and a strict
+`response_format` JSON schema with `title`, `category`, `tags`, `summary`
+(at least 400 characters), `key_points` (3 to 10), `related`, and a nullable
+`usage_terms` (`quote`). The system message tells the model to
+write the text fields in Korean and to return `usage_terms: null` unless the
+source states its own terms. Cogvault renders the page from the reply: the
+frontmatter (`title`, `type: source`, `source_path`, optional `category` and
+`tags`) and the `## 요약`, `## 핵심 포인트`, `## 관련 페이지` headings. A
+`usage_terms` record is kept only when its quote, with whitespace collapsed,
+occurs in the source text as a whole unit: it starts at the text start or
+after sentence or bracket punctuation (`.!?。:;` and brackets or quote marks)
+and ends at such punctuation or the text end; a comma, hyphen, or apostrophe
+is not a boundary, so a fragment such as `redistribute.` cut from
+`You may not redistribute.` is dropped. That quote is stored as both
+`conditions` and `evidence.quote`, so no model paraphrase is stored. A reply
+that is not the page JSON, has an empty
+title, has fewer than 3 or more than 10 non-blank key points, or has a summary under 400 characters is a permanent
+failure, and its body is saved as a rejected reply. A response with
 `finish_reason: "length"` is a permanent failure.
 
 ---
@@ -2234,6 +2253,12 @@ sends `reasoning_effort: "none"` and `max_tokens: 16384`; a response with
   yield the unwrapped page; 408/429/5xx → `ErrTransient`; 4xx (400/404) →
   permanent; empty response → permanent error; a failure while reading the body
   → `ErrTransient`.
+- OpenAI backend (`httptest`): the request carries the strict page schema with
+  the 400-character `summary` minimum and the Korean instruction; a page JSON
+  reply renders frontmatter and the three required headings; a markdown reply,
+  an empty title, a key-point count outside 3 to 10, or a short summary → permanent with the body
+  kept; `usage_terms` is kept only when its quote occurs in the source text; an
+  item exhausted under the profile without the reply contract is retried.
 
 ### Ingest
 - Two files → pages + index rows + `success` rows. Second run digests nothing

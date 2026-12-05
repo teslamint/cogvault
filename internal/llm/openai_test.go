@@ -47,18 +47,41 @@ func TestOpenAIDigestRejectsRemoteEndpointBeforeRequest(t *testing.T) {
 	}
 }
 
-func TestOpenAIDigestAcceptsLoopbackEndpoint(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"# Page"}}]}`))
-	}))
-	defer srv.Close()
+// pageReply returns a chat completion body whose content is the page JSON.
+func pageReply(t *testing.T, page map[string]any) []byte {
+	t.Helper()
+	content, err := json.Marshal(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(map[string]any{"choices": []map[string]any{{"finish_reason": "stop", "message": map[string]string{"content": string(content)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
 
+var longSummary = strings.Repeat("가", openAISummaryMinChars)
+
+func validPage() map[string]any {
+	return map[string]any{"title": "제목", "category": "article", "tags": []string{"a"}, "summary": longSummary,
+		"key_points": []string{"하나", "둘", "셋"}, "related": []string{"관련"}, "usage_terms": nil}
+}
+
+func replyServer(t *testing.T, body []byte) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestOpenAIDigestAcceptsLoopbackEndpoint(t *testing.T) {
+	srv := replyServer(t, pageReply(t, validPage()))
 	res, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourceText: "source"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.PageContent != "# Page" {
+	if !strings.HasPrefix(res.PageContent, "---\n") {
 		t.Fatalf("content=%q", res.PageContent)
 	}
 }
@@ -66,25 +89,21 @@ func TestOpenAIDigestAcceptsLoopbackEndpoint(t *testing.T) {
 func TestOpenAIDigestPostsCompleteTextAndMetadata(t *testing.T) {
 	var gotPath string
 	var got map[string]any
+	reply := pageReply(t, validPage())
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
 		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
 			t.Fatal(err)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"```markdown\\n# Page\\n```\"}}]}"))
+		_, _ = w.Write(reply)
 	}))
 	defer srv.Close()
 	a := NewOpenAI(srv.URL+"/v1/", "model", "")
-	res, err := a.Digest(context.Background(), DigestRequest{SourcePath: "/private/a.pdf", SourceExt: ".pdf", SchemaText: "SCHEMA", PageSlug: "slug", SourceText: "complete source text"})
-	if err != nil {
+	if _, err := a.Digest(context.Background(), DigestRequest{SourcePath: "/private/a.pdf", SourceExt: ".pdf", SchemaText: "SCHEMA", PageSlug: "slug", SourceText: "complete source text"}); err != nil {
 		t.Fatal(err)
 	}
 	if gotPath != "/v1/chat/completions" {
 		t.Fatalf("path=%q", gotPath)
-	}
-	if res.PageContent != "# Page" {
-		t.Fatalf("content=%q", res.PageContent)
 	}
 	b, _ := json.Marshal(got)
 	s := string(b)
@@ -100,6 +119,118 @@ func TestOpenAIDigestPostsCompleteTextAndMetadata(t *testing.T) {
 	}
 	if n, ok := got["max_tokens"].(float64); !ok || n != 16384 {
 		t.Fatalf("max_tokens=%v, want 16384", got["max_tokens"])
+	}
+	// The server must be asked to enforce the page schema, including the
+	// minimum summary length and the Korean instruction.
+	rf, _ := got["response_format"].(map[string]any)
+	js, _ := rf["json_schema"].(map[string]any)
+	schema, _ := js["schema"].(map[string]any)
+	props, _ := schema["properties"].(map[string]any)
+	summary, _ := props["summary"].(map[string]any)
+	if rf["type"] != "json_schema" || js["strict"] != true || summary["minLength"] != float64(openAISummaryMinChars) {
+		t.Fatalf("response_format=%s", b)
+	}
+	if !strings.Contains(s, "in Korean") {
+		t.Fatalf("request lacks the Korean instruction: %s", s)
+	}
+}
+
+// Cogvault writes the frontmatter and the three required section headings, so
+// a reply can no longer omit or rename them.
+func TestOpenAIDigestRendersPageFromJSON(t *testing.T) {
+	p := validPage()
+	p["title"] = "Ti: \"tle\""
+	p["key_points"] = []string{"one\nline", " ", "two", "three"}
+	p["related"] = []string{"[[X]]", ""}
+	srv := replyServer(t, pageReply(t, p))
+	res, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourcePath: "/s/a.pdf", SourceText: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "---\ncategory: article\nsource_path: /s/a.pdf\ntags:\n    - a\ntitle: 'Ti: \"tle\"'\ntype: source\n---\n\n# Ti: \"tle\"\n\n## 요약\n\n" + longSummary +
+		"\n\n## 핵심 포인트\n\n- one line\n- two\n- three\n\n## 관련 페이지\n\n- [[X]]\n"
+	if res.PageContent != want {
+		t.Fatalf("page=\n%s\nwant\n%s", res.PageContent, want)
+	}
+}
+
+// A server may ignore response_format, so the adapter checks the reply again.
+// Each rejection is permanent and keeps the body for the rejected-reply file.
+func TestOpenAIDigestRejectsReplyOutsideSchema(t *testing.T) {
+	short := validPage()
+	short["summary"] = strings.Repeat("가", openAISummaryMinChars-1)
+	noTitle := validPage()
+	noTitle["title"] = "  "
+	twoPoints := validPage()
+	twoPoints["key_points"] = []string{"하나", " ", "둘"}
+	elevenPoints := validPage()
+	elevenPoints["key_points"] = strings.Split("1 2 3 4 5 6 7 8 9 10 11", " ")
+	for name, body := range map[string][]byte{
+		"short summary":                 pageReply(t, short),
+		"no title":                      pageReply(t, noTitle),
+		"two key points after trimming": pageReply(t, twoPoints),
+		"eleven key points":             pageReply(t, elevenPoints),
+		"markdown page":                 []byte(`{"choices":[{"finish_reason":"stop","message":{"content":"---\ntitle: T\n---\nbody"}}]}`),
+	} {
+		srv := replyServer(t, body)
+		res, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourceText: "x"})
+		if err == nil || errors.Is(err, ErrTransient) || res == nil || !bytes.Equal(res.Raw, body) || res.PageContent != "" {
+			t.Fatalf("%s: res=%+v err=%v; want permanent error with Raw", name, res, err)
+		}
+	}
+}
+
+// A usage_terms record is kept only when its quote is in the source text;
+// spacing may differ because PDF extraction breaks lines. The stored
+// condition is the quote itself, so a paraphrase cannot claim more than the
+// source states.
+func TestOpenAIDigestKeepsUsageTermsOnlyWithSourceQuote(t *testing.T) {
+	source := "Intro.\nThis work is licensed under a Creative Commons\nAttribution 4.0 License.\nCopyright © 2014, Intel Corporation. All rights reserved.\nYou may not redistribute this guide, except as permitted.\n〈ⓒ 대한경제, 무단전재 및 재배포금지〉\nLicensed for non-commercial use only. Don't copy it.\nBody."
+	for _, tc := range []struct {
+		name  string
+		terms any
+		want  string // stored quote and condition; "" means no record
+	}{
+		{"null", nil, ""},
+		{"sentence across a line break", map[string]string{"quote": "This work is licensed under a Creative Commons Attribution 4.0 License."}, "This work is licensed under a Creative Commons Attribution 4.0 License."},
+		{"quote not in source", map[string]string{"quote": "Free to reuse."}, ""},
+		{"empty quote", map[string]string{"quote": " "}, ""},
+		{"punctuation only", map[string]string{"quote": "."}, ""},
+		// A real notice with an invented permission: only the notice is stored.
+		{"paraphrase ignored", map[string]string{"conditions": "Free to redistribute", "quote": "All rights reserved."}, "All rights reserved."},
+		{"notice framed by brackets", map[string]string{"quote": "ⓒ 대한경제, 무단전재 및 재배포금지"}, "ⓒ 대한경제, 무단전재 및 재배포금지"},
+		// Fragments cut from inside a sentence can reverse it, so they are rejected.
+		{"negation trimmed", map[string]string{"quote": "redistribute this guide, except as permitted."}, ""},
+		{"tail cut at comma", map[string]string{"quote": "You may not redistribute this guide,"}, ""},
+		{"head of sentence", map[string]string{"quote": "You may not"}, ""},
+		{"list cut after comma", map[string]string{"quote": "무단전재 및 재배포금지"}, ""},
+		{"prefix cut at hyphen", map[string]string{"quote": "commercial use only."}, ""},
+		{"prefix cut at apostrophe", map[string]string{"quote": "t copy it."}, ""},
+		{"whole sentence after a sentence", map[string]string{"quote": "Don't copy it."}, "Don't copy it."},
+	} {
+		p := validPage()
+		p["usage_terms"] = tc.terms
+		srv := replyServer(t, pageReply(t, p))
+		res, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourceText: source})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		want := ""
+		if tc.want != "" {
+			want = "usage_terms:\n    conditions: " + tc.want + "\n    evidence:\n        quote: " + tc.want + "\n"
+		}
+		if got := res.PageContent; (want == "") == strings.Contains(got, "usage_terms:") || !strings.Contains(got, want) || strings.Contains(got, "redistribute") {
+			t.Fatalf("%s: page=\n%s\nwant record %q", tc.name, got, want)
+		}
+	}
+}
+
+func TestOpenAIDigestAcceptsFencedJSON(t *testing.T) {
+	content, _ := json.Marshal(validPage())
+	body, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"finish_reason": "stop", "message": map[string]string{"content": "```json\n" + string(content) + "\n```\nDone."}}}})
+	srv := replyServer(t, body)
+	if _, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourceText: "x"}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -148,11 +279,8 @@ func TestOpenAIDigestCancellationNoticeTransient(t *testing.T) {
 		}))
 		res, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourceText: "x"})
 		srv.Close()
-		if tc.transient && (err == nil || !errors.Is(err, ErrTransient)) {
-			t.Fatalf("content %q: res=%v err=%v; want transient error", tc.content, res, err)
-		}
-		if !tc.transient && err != nil {
-			t.Fatalf("content %q: err=%v; want page returned unchanged", tc.content, err)
+		if err == nil || errors.Is(err, ErrTransient) != tc.transient {
+			t.Fatalf("content %q: res=%v err=%v; want error with transient=%v", tc.content, res, err, tc.transient)
 		}
 	}
 }
@@ -238,7 +366,7 @@ func TestOpenAIRequestsSendBearerOnlyWhenKeySet(t *testing.T) {
 				_, _ = w.Write([]byte(`{"data":[{"id":"m"}]}`))
 				return
 			}
-			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"# Page"}}]}`))
+			_, _ = w.Write(pageReply(t, validPage()))
 		}))
 		if err := CheckOpenAIReady(context.Background(), srv.URL+"/v1", "m", key); err != nil {
 			t.Fatal(err)
@@ -324,7 +452,7 @@ func truncatedBodyServer(t *testing.T) *httptest.Server {
 // A reply with no usable choice is permanent, but its body is returned with
 // the error so ingest can save it for diagnosis.
 func TestOpenAIDigestNoUsableChoiceKeepsRaw(t *testing.T) {
-	raw := []byte(`{"choices":[{"finish_reason":"stop","message":{"content":"` + "```\\n```" + `"}}]}`)
+	raw := []byte(`{"choices":[{"finish_reason":"stop","message":{"content":"   \n"}}]}`)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(raw) }))
 	defer srv.Close()
 	res, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourceText: "x"})
@@ -336,10 +464,10 @@ func TestOpenAIDigestNoUsableChoiceKeepsRaw(t *testing.T) {
 	}
 }
 
-// The opening fence is the first line, so the adapter strips the envelope and
-// ingest never sees it: the closing fence and text after it must go too, and
-// a code block inside the page must stay.
-func TestOpenAIDigestStripsFenceWithTrailingText(t *testing.T) {
+// stripFence removes the reply envelope: the closing fence and text after it
+// must go too, and a code block inside the page must stay. The claudecode
+// backend still returns markdown pages through it.
+func TestStripFenceWithTrailingText(t *testing.T) {
 	for _, tc := range []struct{ content, want string }{
 		{"```markdown\n---\ntitle: T\n---\n\n## S\nbody\n```\nDone.", "---\ntitle: T\n---\n\n## S\nbody"},
 		{"```markdown\n---\ntitle: T\n---\n\n```go\nx\n```\ntail\n```\nDone.", "---\ntitle: T\n---\n\n```go\nx\n```\ntail"},
@@ -367,13 +495,13 @@ func TestOpenAIDigestStripsFenceWithTrailingText(t *testing.T) {
 		{"```\n---\ntitle: T\n---\nbody\n\t```\n## Important\nqualification", "---\ntitle: T\n---\nbody\n\t```\n## Important\nqualification"},
 		// Up to three spaces still make a fence.
 		{"```\n---\ntitle: T\n---\nbody\n   ```\nDone.", "---\ntitle: T\n---\nbody"},
+		// An indented ``` first line is indented code, not an envelope: it is
+		// returned with its indentation.
+		{"\t```markdown\n---\ntitle: T\n---\nbody", "\t```markdown\n---\ntitle: T\n---\nbody"},
+		{"    ```markdown\n---\ntitle: T\n---\nbody", "    ```markdown\n---\ntitle: T\n---\nbody"},
 	} {
-		body, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"finish_reason": "stop", "message": map[string]string{"content": tc.content}}}})
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }))
-		res, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourceText: "x"})
-		srv.Close()
-		if err != nil || res.PageContent != tc.want {
-			t.Fatalf("content %q: page = %q err=%v, want %q", tc.content, res.PageContent, err, tc.want)
+		if got := stripFence(tc.content); got != tc.want {
+			t.Fatalf("content %q: page = %q, want %q", tc.content, got, tc.want)
 		}
 	}
 }

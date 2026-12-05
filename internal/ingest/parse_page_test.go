@@ -1,32 +1,20 @@
 package ingest
 
 import (
-	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/teslamint/cogvault/internal/llm"
 )
 
-// An indented ``` first line is indented code, not an envelope, through the
-// real adapter and checkPage: the reply is rejected, not unwrapped.
+// An indented ``` first line is indented code, not an envelope. stripFence
+// returns such a reply unchanged (TestStripFenceWithTrailingText pins the
+// rule), and checkPage must reject it instead of unwrapping it.
 func TestIndentedFirstLineFenceIsNotAnEnvelope(t *testing.T) {
 	for _, content := range []string{
 		"\t```markdown\n---\ntitle: T\n---\nbody",
 		"    ```markdown\n---\ntitle: T\n---\nbody",
 	} {
-		raw, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"finish_reason": "stop", "message": map[string]string{"content": content}}}})
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(raw) }))
-		res, err := llm.NewOpenAI(srv.URL, "m", "").Digest(context.Background(), llm.DigestRequest{SourceText: "x"})
-		srv.Close()
-		if err != nil {
-			t.Fatalf("%q: digest: %v", content, err)
-		}
-		if _, _, _, err := checkPage(res.PageContent); err == nil {
-			t.Fatalf("%q: page %q accepted, want rejection", content, res.PageContent)
+		if _, _, _, err := checkPage(content); err == nil {
+			t.Fatalf("%q: page accepted, want rejection", content)
 		}
 	}
 }

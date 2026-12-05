@@ -12,6 +12,9 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -21,6 +24,16 @@ const (
 	// but long sources reached a 4,096 cap (2026-12-04); an unbounded
 	// reasoning model generated 40,000 tokens without a page.
 	openAIMaxTokens = 16384
+	// openAISummaryMinChars is the shortest summary the response schema
+	// accepts. Without it the local model wrote 124-character summaries for
+	// multi-page sources (2026-12-04 eval).
+	openAISummaryMinChars = 400
+	// The key-point range the response schema asks for.
+	openAIMinKeyPoints, openAIMaxKeyPoints = 3, 10
+	// OpenAIOutputContract identifies the structured reply format. It is part
+	// of the digest profile, so a change retries items that failed under the
+	// previous format.
+	OpenAIOutputContract = "json-page-v1"
 )
 
 type OpenAI struct {
@@ -64,12 +77,16 @@ func (o *OpenAI) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 	body := map[string]any{
 		"model": o.model,
 		"messages": []map[string]string{
-			{"role": "system", "content": req.SchemaText + "\n\nOutput ONLY a markdown wiki page (no preamble)."},
+			{"role": "system", "content": req.SchemaText + openAIReplyInstruction},
 			{"role": "user", "content": "Source path: " + req.SourcePath + "\nPage slug: " + req.PageSlug + "\nSource text:\n" + req.SourceText},
 		},
 		"stream":           false,
 		"reasoning_effort": "none",
 		"max_tokens":       openAIMaxTokens,
+		"response_format": map[string]any{
+			"type":        "json_schema",
+			"json_schema": map[string]any{"name": "source_page", "strict": true, "schema": openAIPageSchema},
+		},
 	}
 	data, err := json.Marshal(body)
 	if err != nil {
@@ -127,17 +144,164 @@ func (o *OpenAI) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 			// Deterministic for the same input and cap, so it must consume an attempt.
 			return nil, fmt.Errorf("llm.Digest %s: output reached max_tokens %d", req.SourcePath, openAIMaxTokens)
 		}
-		if page := stripFence(choice.Message.Content); page != "" {
-			if notice, ok := cancellationReply(page); ok {
+		content := stripFence(choice.Message.Content)
+		if content == "" {
+			continue
+		}
+		var reply openAIPage
+		if err := json.Unmarshal([]byte(content), &reply); err != nil {
+			if notice, ok := cancellationReply(content); ok {
 				// Retrying the same request produced a page, so it costs no attempt.
 				return nil, fmt.Errorf("llm.Digest %s: model replied with a cancellation notice %q: %w", req.SourcePath, notice, ErrTransient)
 			}
-			return &DigestResult{PageContent: page, Raw: respBody}, nil
+			return &DigestResult{Raw: respBody}, fmt.Errorf("llm.Digest %s: reply is not the page JSON: %v", req.SourcePath, err)
 		}
+		page, err := reply.render(req)
+		if err != nil {
+			return &DigestResult{Raw: respBody}, fmt.Errorf("llm.Digest %s: %w", req.SourcePath, err)
+		}
+		return &DigestResult{PageContent: page, Raw: respBody}, nil
 	}
 	// Permanent, but the body goes back with the error so ingest can save it.
 	return &DigestResult{Raw: respBody}, fmt.Errorf("llm.Digest %s: no usable response choice", req.SourcePath)
 }
+
+const openAIReplyInstruction = "\n\nOutput ONLY a JSON object matching the response schema; cogvault writes the frontmatter and the section headings from it. " +
+	"Write title, summary, key_points, and related in Korean, even when the source is in another language; keep names, code, and quoted terms as written. " +
+	"title: the source document's own title. summary: the text of the 요약 section, 3 to 6 sentences. key_points: the items of the 핵심 포인트 section. " +
+	"related: topics of related wiki pages. usage_terms: null unless the source text explicitly states a license, copyright notice, or usage condition for itself; " +
+	"then copy that exact sentence from the source text into quote. Never infer usage terms."
+
+var openAIPageSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"title":      map[string]any{"type": "string", "minLength": 1},
+		"category":   map[string]any{"type": "string", "enum": []string{"article", "legal", "reference"}},
+		"tags":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 10},
+		"summary":    map[string]any{"type": "string", "minLength": openAISummaryMinChars},
+		"key_points": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": openAIMinKeyPoints, "maxItems": openAIMaxKeyPoints},
+		"related":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 10},
+		"usage_terms": map[string]any{"anyOf": []any{
+			map[string]any{"type": "null"},
+			map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{"quote": map[string]any{"type": "string"}},
+				"required":             []string{"quote"},
+				"additionalProperties": false,
+			},
+		}},
+	},
+	"required":             []string{"title", "category", "tags", "summary", "key_points", "related", "usage_terms"},
+	"additionalProperties": false,
+}
+
+type openAIPage struct {
+	Title      string   `json:"title"`
+	Category   string   `json:"category"`
+	Tags       []string `json:"tags"`
+	Summary    string   `json:"summary"`
+	KeyPoints  []string `json:"key_points"`
+	Related    []string `json:"related"`
+	UsageTerms *struct {
+		Quote string `json:"quote"`
+	} `json:"usage_terms"`
+}
+
+// render builds the source page. The server enforces the schema, but the
+// reply is checked again because a server may ignore response_format.
+func (p openAIPage) render(req DigestRequest) (string, error) {
+	title := strings.TrimSpace(p.Title)
+	summary := strings.TrimSpace(p.Summary)
+	switch {
+	case title == "":
+		return "", fmt.Errorf("reply has no title")
+	case utf8.RuneCountInString(summary) < openAISummaryMinChars:
+		return "", fmt.Errorf("reply summary has %d characters, want at least %d", utf8.RuneCountInString(summary), openAISummaryMinChars)
+	case len(nonEmpty(p.KeyPoints)) < openAIMinKeyPoints || len(nonEmpty(p.KeyPoints)) > openAIMaxKeyPoints:
+		return "", fmt.Errorf("reply has %d key points, want %d to %d", len(nonEmpty(p.KeyPoints)), openAIMinKeyPoints, openAIMaxKeyPoints)
+	}
+	fm := map[string]any{"title": title, "type": "source", "source_path": req.SourcePath}
+	switch p.Category {
+	case "article", "legal", "reference":
+		fm["category"] = p.Category
+	}
+	if tags := nonEmpty(p.Tags); len(tags) > 0 {
+		fm["tags"] = tags
+	}
+	// Only a whole sentence or notice found in the source is kept, and it is
+	// also the stored condition: a model-written paraphrase can claim more
+	// than the quote (a real "All rights reserved" with an invented reuse
+	// permission), and the model filled terms the source never states
+	// (2026-12-04 eval).
+	if t := p.UsageTerms; t != nil {
+		if quote := collapseSpace(t.Quote); standaloneIn(collapseSpace(req.SourceText), quote) {
+			fm["usage_terms"] = map[string]any{"conditions": quote, "evidence": map[string]any{"quote": quote}}
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s\n\n## 요약\n\n%s\n\n## 핵심 포인트\n\n", title, summary)
+	for _, k := range nonEmpty(p.KeyPoints) {
+		fmt.Fprintf(&b, "- %s\n", k)
+	}
+	b.WriteString("\n## 관련 페이지\n\n")
+	for _, r := range nonEmpty(p.Related) {
+		fmt.Fprintf(&b, "- [[%s]]\n", strings.Trim(r, "[] "))
+	}
+	meta, err := yaml.Marshal(fm)
+	if err != nil {
+		return "", fmt.Errorf("encode frontmatter: %w", err)
+	}
+	return "---\n" + string(meta) + "---\n\n" + b.String(), nil
+}
+
+// nonEmpty returns the trimmed, non-blank items on one line each.
+func nonEmpty(items []string) []string {
+	out := make([]string, 0, len(items))
+	for _, s := range items {
+		if s = strings.Join(strings.Fields(s), " "); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func collapseSpace(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// standaloneIn reports whether quote occurs in text as a whole unit: it
+// starts at the text start or after a boundary mark, and ends at a boundary
+// mark or the text end. A fragment cut from inside a sentence can reverse it
+// ("redistribute." from "You may not redistribute."), so it is not accepted.
+// A comma is not a boundary, because a list cut after one drops its verb.
+func standaloneIn(text, quote string) bool {
+	if strings.TrimFunc(quote, isQuoteBoundary) == "" {
+		return false
+	}
+	for from := 0; ; {
+		i := strings.Index(text[from:], quote)
+		if i < 0 {
+			return false
+		}
+		start, end := from+i, from+i+len(quote)
+		before, _ := utf8.DecodeLastRuneInString(strings.TrimRight(text[:start], " "))
+		after, _ := utf8.DecodeRuneInString(strings.TrimLeft(text[end:], " "))
+		last, _ := utf8.DecodeLastRuneInString(quote)
+		startOK := strings.TrimSpace(text[:start]) == "" || isQuoteBoundary(before)
+		endOK := strings.TrimSpace(text[end:]) == "" || isQuoteBoundary(after) || isSentenceEnd(last)
+		if startOK && endOK {
+			return true
+		}
+		from = start + 1
+	}
+}
+
+// isQuoteBoundary is punctuation that ends a sentence or frames a notice.
+// Commas, hyphens, and apostrophes are not boundaries: a cut there drops a
+// verb or a negation ("non-commercial" → "commercial", "don't" → "t").
+func isQuoteBoundary(r rune) bool {
+	return strings.ContainsRune(".!?。:;()[]{}<>〈〉《》「」『』\"“”|•·", r)
+}
+
+func isSentenceEnd(r rune) bool { return strings.ContainsRune(".!?。", r) }
 
 // cancellationNotice matches a line that only claims the generation was
 // cancelled, as observed from a local model: "(canceled by you mid-generation.
@@ -153,16 +317,17 @@ var cancellationNotice = regexp.MustCompile(`(?i)^\(cancel{1,2}ed(?: by you mid-
 // instead of retrying forever.
 var cancellationNoticeLong = regexp.MustCompile(`(?i)^\(cancel{1,2}ed by you mid-[a-z]+\. you may have said stop or taken an action that interfered with the generation of tokens\.\)$`)
 
-// cancellationReply returns the notice line of a reply that ends in a
+// cancellationReply returns the notice line of a non-JSON reply that ends in a
 // cancellation notice and has no frontmatter: the whole reply is the notice, or
-// the model echoed its instructions first. Only the line is returned, so the
-// stored error stays short. A page with frontmatter that ends in the notice, or
-// text that mentions it inside a line, is not a cancellation.
-func cancellationReply(page string) (string, bool) {
-	if strings.HasPrefix(page, "---") {
+// the model echoed its instructions first. A server that ignores
+// response_format can still send it. Only the line is returned, so the stored
+// error stays short. A page with frontmatter that ends in the notice, or text
+// that mentions it inside a line, is not a cancellation.
+func cancellationReply(reply string) (string, bool) {
+	if strings.HasPrefix(reply, "---") {
 		return "", false
 	}
-	last := strings.TrimSpace(page[strings.LastIndex(page, "\n")+1:])
+	last := strings.TrimSpace(reply[strings.LastIndex(reply, "\n")+1:])
 	return last, cancellationNotice.MatchString(last) || cancellationNoticeLong.MatchString(last)
 }
 
