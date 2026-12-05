@@ -226,12 +226,13 @@ func (p openAIPage) render(req DigestRequest) (string, error) {
 	if tags := nonEmpty(p.Tags); len(tags) > 0 {
 		fm["tags"] = tags
 	}
-	// Only a quote found in the source is kept, and it is also the stored
-	// condition: a model-written paraphrase can claim more than the quote
-	// (a real "All rights reserved" with an invented reuse permission), and
-	// the model filled terms the source never states (2026-12-04 eval).
+	// Only a whole sentence or notice found in the source is kept, and it is
+	// also the stored condition: a model-written paraphrase can claim more
+	// than the quote (a real "All rights reserved" with an invented reuse
+	// permission), and the model filled terms the source never states
+	// (2026-12-04 eval).
 	if t := p.UsageTerms; t != nil {
-		if quote := collapseSpace(t.Quote); quote != "" && strings.Contains(collapseSpace(req.SourceText), quote) {
+		if quote := collapseSpace(t.Quote); standaloneIn(collapseSpace(req.SourceText), quote) {
 			fm["usage_terms"] = map[string]any{"conditions": quote, "evidence": map[string]any{"quote": quote}}
 		}
 	}
@@ -263,6 +264,42 @@ func nonEmpty(items []string) []string {
 }
 
 func collapseSpace(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// standaloneIn reports whether quote occurs in text as a whole unit: it
+// starts at the text start or after a boundary mark, and ends at a boundary
+// mark or the text end. A fragment cut from inside a sentence can reverse it
+// ("redistribute." from "You may not redistribute."), so it is not accepted.
+// A comma is not a boundary, because a list cut after one drops its verb.
+func standaloneIn(text, quote string) bool {
+	if strings.TrimFunc(quote, isQuoteBoundary) == "" {
+		return false
+	}
+	for from := 0; ; {
+		i := strings.Index(text[from:], quote)
+		if i < 0 {
+			return false
+		}
+		start, end := from+i, from+i+len(quote)
+		before, _ := utf8.DecodeLastRuneInString(strings.TrimRight(text[:start], " "))
+		after, _ := utf8.DecodeRuneInString(strings.TrimLeft(text[end:], " "))
+		last, _ := utf8.DecodeLastRuneInString(quote)
+		startOK := strings.TrimSpace(text[:start]) == "" || isQuoteBoundary(before)
+		endOK := strings.TrimSpace(text[end:]) == "" || isQuoteBoundary(after) || isSentenceEnd(last)
+		if startOK && endOK {
+			return true
+		}
+		from = start + 1
+	}
+}
+
+// isQuoteBoundary is punctuation that ends a sentence or frames a notice.
+// Commas, hyphens, and apostrophes are not boundaries: a cut there drops a
+// verb or a negation ("non-commercial" → "commercial", "don't" → "t").
+func isQuoteBoundary(r rune) bool {
+	return strings.ContainsRune(".!?。:;()[]{}<>〈〉《》「」『』\"“”|•·", r)
+}
+
+func isSentenceEnd(r rune) bool { return strings.ContainsRune(".!?。", r) }
 
 // cancellationNotice matches a line that only claims the generation was
 // cancelled, as observed from a local model: "(canceled by you mid-generation.

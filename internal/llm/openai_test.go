@@ -182,18 +182,28 @@ func TestOpenAIDigestRejectsReplyOutsideSchema(t *testing.T) {
 // condition is the quote itself, so a paraphrase cannot claim more than the
 // source states.
 func TestOpenAIDigestKeepsUsageTermsOnlyWithSourceQuote(t *testing.T) {
-	source := "Intro.\nThis work is licensed under a Creative Commons\nAttribution 4.0 License.\nCopyright © 2014, Intel Corporation. All rights reserved.\nBody."
+	source := "Intro.\nThis work is licensed under a Creative Commons\nAttribution 4.0 License.\nCopyright © 2014, Intel Corporation. All rights reserved.\nYou may not redistribute this guide, except as permitted.\n〈ⓒ 대한경제, 무단전재 및 재배포금지〉\nLicensed for non-commercial use only. Don't copy it.\nBody."
 	for _, tc := range []struct {
 		name  string
 		terms any
 		want  string // stored quote and condition; "" means no record
 	}{
 		{"null", nil, ""},
-		{"quote in source", map[string]string{"quote": "licensed under a Creative Commons Attribution 4.0 License."}, "licensed under a Creative Commons Attribution 4.0 License."},
+		{"sentence across a line break", map[string]string{"quote": "This work is licensed under a Creative Commons Attribution 4.0 License."}, "This work is licensed under a Creative Commons Attribution 4.0 License."},
 		{"quote not in source", map[string]string{"quote": "Free to reuse."}, ""},
 		{"empty quote", map[string]string{"quote": " "}, ""},
+		{"punctuation only", map[string]string{"quote": "."}, ""},
 		// A real notice with an invented permission: only the notice is stored.
 		{"paraphrase ignored", map[string]string{"conditions": "Free to redistribute", "quote": "All rights reserved."}, "All rights reserved."},
+		{"notice framed by brackets", map[string]string{"quote": "ⓒ 대한경제, 무단전재 및 재배포금지"}, "ⓒ 대한경제, 무단전재 및 재배포금지"},
+		// Fragments cut from inside a sentence can reverse it, so they are rejected.
+		{"negation trimmed", map[string]string{"quote": "redistribute this guide, except as permitted."}, ""},
+		{"tail cut at comma", map[string]string{"quote": "You may not redistribute this guide,"}, ""},
+		{"head of sentence", map[string]string{"quote": "You may not"}, ""},
+		{"list cut after comma", map[string]string{"quote": "무단전재 및 재배포금지"}, ""},
+		{"prefix cut at hyphen", map[string]string{"quote": "commercial use only."}, ""},
+		{"prefix cut at apostrophe", map[string]string{"quote": "t copy it."}, ""},
+		{"whole sentence after a sentence", map[string]string{"quote": "Don't copy it."}, "Don't copy it."},
 	} {
 		p := validPage()
 		p["usage_terms"] = tc.terms

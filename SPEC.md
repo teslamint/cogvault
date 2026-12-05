@@ -2209,8 +2209,13 @@ source states its own terms. Cogvault renders the page from the reply: the
 frontmatter (`title`, `type: source`, `source_path`, optional `category` and
 `tags`) and the `## 요약`, `## 핵심 포인트`, `## 관련 페이지` headings. A
 `usage_terms` record is kept only when its quote, with whitespace collapsed,
-occurs in the source text; that quote is stored as both `conditions` and
-`evidence.quote`, so no model paraphrase is stored. A reply that is not the page JSON, has an empty
+occurs in the source text as a whole unit: it starts at the text start or
+after sentence or bracket punctuation (`.!?。:;` and brackets or quote marks)
+and ends at such punctuation or the text end; a comma, hyphen, or apostrophe
+is not a boundary, so a fragment such as `redistribute.` cut from
+`You may not redistribute.` is dropped. That quote is stored as both
+`conditions` and `evidence.quote`, so no model paraphrase is stored. A reply
+that is not the page JSON, has an empty
 title or no key points, or has a summary under 400 characters is a permanent
 failure, and its body is saved as a rejected reply. A response with
 `finish_reason: "length"` is a permanent failure.
