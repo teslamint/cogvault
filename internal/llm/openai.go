@@ -28,6 +28,8 @@ const (
 	// accepts. Without it the local model wrote 124-character summaries for
 	// multi-page sources (2026-12-04 eval).
 	openAISummaryMinChars = 400
+	// The key-point range the response schema asks for.
+	openAIMinKeyPoints, openAIMaxKeyPoints = 3, 10
 	// OpenAIOutputContract identifies the structured reply format. It is part
 	// of the digest profile, so a change retries items that failed under the
 	// previous format.
@@ -177,7 +179,7 @@ var openAIPageSchema = map[string]any{
 		"category":   map[string]any{"type": "string", "enum": []string{"article", "legal", "reference"}},
 		"tags":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 10},
 		"summary":    map[string]any{"type": "string", "minLength": openAISummaryMinChars},
-		"key_points": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 3, "maxItems": 10},
+		"key_points": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": openAIMinKeyPoints, "maxItems": openAIMaxKeyPoints},
 		"related":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 10},
 		"usage_terms": map[string]any{"anyOf": []any{
 			map[string]any{"type": "null"},
@@ -215,8 +217,8 @@ func (p openAIPage) render(req DigestRequest) (string, error) {
 		return "", fmt.Errorf("reply has no title")
 	case utf8.RuneCountInString(summary) < openAISummaryMinChars:
 		return "", fmt.Errorf("reply summary has %d characters, want at least %d", utf8.RuneCountInString(summary), openAISummaryMinChars)
-	case len(nonEmpty(p.KeyPoints)) == 0:
-		return "", fmt.Errorf("reply has no key points")
+	case len(nonEmpty(p.KeyPoints)) < openAIMinKeyPoints || len(nonEmpty(p.KeyPoints)) > openAIMaxKeyPoints:
+		return "", fmt.Errorf("reply has %d key points, want %d to %d", len(nonEmpty(p.KeyPoints)), openAIMinKeyPoints, openAIMaxKeyPoints)
 	}
 	fm := map[string]any{"title": title, "type": "source", "source_path": req.SourcePath}
 	switch p.Category {

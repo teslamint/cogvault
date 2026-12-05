@@ -2217,7 +2217,7 @@ is not a boundary, so a fragment such as `redistribute.` cut from
 `You may not redistribute.` is dropped. That quote is stored as both
 `conditions` and `evidence.quote`, so no model paraphrase is stored. A reply
 that is not the page JSON, has an empty
-title or no key points, or has a summary under 400 characters is a permanent
+title, has fewer than 3 or more than 10 non-blank key points, or has a summary under 400 characters is a permanent
 failure, and its body is saved as a rejected reply. A response with
 `finish_reason: "length"` is a permanent failure.
 
@@ -2256,7 +2256,7 @@ failure, and its body is saved as a rejected reply. A response with
 - OpenAI backend (`httptest`): the request carries the strict page schema with
   the 400-character `summary` minimum and the Korean instruction; a page JSON
   reply renders frontmatter and the three required headings; a markdown reply,
-  an empty title, no key points, or a short summary → permanent with the body
+  an empty title, a key-point count outside 3 to 10, or a short summary → permanent with the body
   kept; `usage_terms` is kept only when its quote occurs in the source text; an
   item exhausted under the profile without the reply contract is retried.
 

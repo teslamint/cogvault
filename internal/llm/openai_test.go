@@ -140,7 +140,7 @@ func TestOpenAIDigestPostsCompleteTextAndMetadata(t *testing.T) {
 func TestOpenAIDigestRendersPageFromJSON(t *testing.T) {
 	p := validPage()
 	p["title"] = "Ti: \"tle\""
-	p["key_points"] = []string{"one\nline", " ", "two"}
+	p["key_points"] = []string{"one\nline", " ", "two", "three"}
 	p["related"] = []string{"[[X]]", ""}
 	srv := replyServer(t, pageReply(t, p))
 	res, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourcePath: "/s/a.pdf", SourceText: "x"})
@@ -148,7 +148,7 @@ func TestOpenAIDigestRendersPageFromJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "---\ncategory: article\nsource_path: /s/a.pdf\ntags:\n    - a\ntitle: 'Ti: \"tle\"'\ntype: source\n---\n\n# Ti: \"tle\"\n\n## 요약\n\n" + longSummary +
-		"\n\n## 핵심 포인트\n\n- one line\n- two\n\n## 관련 페이지\n\n- [[X]]\n"
+		"\n\n## 핵심 포인트\n\n- one line\n- two\n- three\n\n## 관련 페이지\n\n- [[X]]\n"
 	if res.PageContent != want {
 		t.Fatalf("page=\n%s\nwant\n%s", res.PageContent, want)
 	}
@@ -161,13 +161,16 @@ func TestOpenAIDigestRejectsReplyOutsideSchema(t *testing.T) {
 	short["summary"] = strings.Repeat("가", openAISummaryMinChars-1)
 	noTitle := validPage()
 	noTitle["title"] = "  "
-	noPoints := validPage()
-	noPoints["key_points"] = []string{" "}
+	twoPoints := validPage()
+	twoPoints["key_points"] = []string{"하나", " ", "둘"}
+	elevenPoints := validPage()
+	elevenPoints["key_points"] = strings.Split("1 2 3 4 5 6 7 8 9 10 11", " ")
 	for name, body := range map[string][]byte{
-		"short summary": pageReply(t, short),
-		"no title":      pageReply(t, noTitle),
-		"no key points": pageReply(t, noPoints),
-		"markdown page": []byte(`{"choices":[{"finish_reason":"stop","message":{"content":"---\ntitle: T\n---\nbody"}}]}`),
+		"short summary":                 pageReply(t, short),
+		"no title":                      pageReply(t, noTitle),
+		"two key points after trimming": pageReply(t, twoPoints),
+		"eleven key points":             pageReply(t, elevenPoints),
+		"markdown page":                 []byte(`{"choices":[{"finish_reason":"stop","message":{"content":"---\ntitle: T\n---\nbody"}}]}`),
 	} {
 		srv := replyServer(t, body)
 		res, err := NewOpenAI(srv.URL, "m", "").Digest(context.Background(), DigestRequest{SourceText: "x"})
