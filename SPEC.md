@@ -2078,8 +2078,8 @@ agents to keep conflicting or superseded claims with a `CONFLICT` (sources
 disagree on the same measure) or `SUPERSEDED` (replaced by a later claim) mark
 instead of averaging, overwriting, or deleting one merely to resolve the
 disagreement (a removal the user explicitly requests is not that), and to record figures on
-different bases as separate claims; to attribute each claim to its own source
-source (a wiki page, or the external source or the user when the claim is not from a page; a user's own observation is its own source), as-of date ("date unknown" if none is stated), and basis; to treat a `sources/` page as a wiki record, reporting how it was created only as far
+different bases as separate claims; to attribute each claim to its own
+source (a wiki page, or the external source or the user when the claim is not from a page; a user's own observation is its own source even if a page mentions the event), as-of date ("date unknown" if none is stated), and basis; to treat a `sources/` page as a wiki record, reporting how it was created only as far
 as its provenance or the user establishes it (otherwise unknown) and not assuming it is
 the original or that the original bytes are archived, with
 `source_path` only a path value recorded on the page, not an origin and not evidence

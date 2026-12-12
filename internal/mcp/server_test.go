@@ -15,6 +15,7 @@ import (
 	"github.com/teslamint/cogvault/internal/config"
 	"github.com/teslamint/cogvault/internal/index"
 	"github.com/teslamint/cogvault/internal/mcp"
+	"github.com/teslamint/cogvault/internal/schema"
 	"github.com/teslamint/cogvault/internal/storage"
 )
 
@@ -72,7 +73,7 @@ func TestInitializeInstructionsIncludeServerGuidance(t *testing.T) {
 			root, cfg, instr := initializeInstructions(t, tc.schema)
 			schemaAnchor := tc.wantSchema
 			if schemaAnchor == "" {
-				schemaAnchor = "# Wiki Schema"
+				schemaAnchor = defaultSchemaPortion()
 			}
 			assertGuidanceAfterSchema(t, instr, schemaAnchor, guidanceMarkers)
 			if tc.wantFullLink {
@@ -84,10 +85,13 @@ func TestInitializeInstructionsIncludeServerGuidance(t *testing.T) {
 
 // assertTruncatedSchema checks the truncated schema text and the full-schema
 // link, and that starting the server left the schema file bytes unchanged.
-func assertTruncatedSchema(t *testing.T, instr, wantSchema, schemaFile string, schema []byte) {
+func assertTruncatedSchema(t *testing.T, instr, wantSchema, schemaFile string, schemaBytes []byte) {
 	t.Helper()
 	if !strings.Contains(instr, wantSchema) {
 		t.Errorf("initialize instructions omit truncated schema")
+	}
+	if strings.Contains(instr, string(schemaBytes)) {
+		t.Errorf("initialize instructions include the full untruncated schema")
 	}
 	if !strings.Contains(instr, `[Full schema: wiki_read("_schema.md")]`) {
 		t.Errorf("initialize instructions omit full schema link")
@@ -96,7 +100,7 @@ func assertTruncatedSchema(t *testing.T, instr, wantSchema, schemaFile string, s
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(got, schema) {
+	if !bytes.Equal(got, schemaBytes) {
 		t.Errorf("NewServer changed _schema.md bytes")
 	}
 }
@@ -158,22 +162,40 @@ func initializeInstructions(t *testing.T, schema []byte) (string, *config.Config
 	return root, cfg, rpcResp.Result.Instructions
 }
 
+// defaultSchemaPortion mirrors the server's rewrite of the default schema's
+// full-text pointer and its 2,000-rune cap, so a test can locate the end of
+// the schema portion of the initialize instructions.
+func defaultSchemaPortion() string {
+	content := strings.Replace(schema.DefaultContent,
+		"전문은 `wiki_read(\"_schema.md\")`로 읽는다.",
+		"전문이 아래에 포함되어 있다.",
+		1)
+	if runes := []rune(content); len(runes) > 2000 {
+		return string(runes[:2000])
+	}
+	return content
+}
+
 // assertGuidanceAfterSchema checks that each marker is present and that the
-// blocks follow the schema in order (evidence, then conflicts).
+// blocks follow the end of the schema text in order (evidence, then conflicts).
 func assertGuidanceAfterSchema(t *testing.T, instr, schemaAnchor string, markers map[string]string) {
 	t.Helper()
-	schemaAt := strings.Index(instr, schemaAnchor)
-	prev := schemaAt
+	prev := 0
+	if schemaAt := strings.Index(instr, schemaAnchor); schemaAt < 0 {
+		t.Errorf("initialize instructions omit the schema text")
+	} else {
+		prev = schemaAt + len(schemaAnchor)
+	}
 	for _, name := range []string{"evidence", "conflicts"} {
 		at := strings.Index(instr, markers[name])
 		if at < 0 {
 			t.Errorf("initialize instructions omit %s guidance", name)
 			continue
 		}
-		if schemaAt < 0 || at <= prev {
+		if at < prev {
 			t.Errorf("%s guidance is not placed after the schema and the preceding block", name)
 		}
-		prev = at
+		prev = at + len(markers[name])
 	}
 }
 
