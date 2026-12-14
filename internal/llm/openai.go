@@ -33,19 +33,25 @@ const (
 	// Upper string lengths, in characters, in the response schema. A
 	// strict-schema server closes a string at its maxLength, so a model that
 	// repeats itself inside one field stops growing that field. The limits
-	// bound characters, not tokens: they cap the page near 13,300 characters,
+	// bound characters, not tokens: they cap the page near 12,300 characters,
 	// which usually fits max_tokens but is not a guaranteed token bound. One
 	// 98-page source hit the 16,384 cap once (2026-12-06) and the same request
 	// later finished in 679 tokens; one json-page-v1 summary repeated a
 	// sentence to 14,570 characters. In 648 json-page-v1 pages the 99th
 	// percentiles were title 138, summary 1,220, key point 252, and related 94
-	// characters (2026-12-14).
+	// characters (2026-12-14). Every limit stays below
+	// openAIGrammarRepeatLimit.
 	openAITitleMaxChars    = 300
-	openAISummaryMaxChars  = 3000
+	openAISummaryMaxChars  = openAIGrammarRepeatLimit - 1
 	openAIKeyPointMaxChars = 500
 	openAITagMaxChars      = 100
 	openAIRelatedMaxChars  = 200
-	openAIQuoteMaxChars    = 2000
+	openAIQuoteMaxChars    = openAIGrammarRepeatLimit - 1
+	// openAIGrammarRepeatLimit is llama.cpp's MAX_REPETITION_THRESHOLD. A
+	// schema string becomes char{min,max}; llama.cpp b8635075 rejects the
+	// whole grammar at max >= 2000, and current master treats max > 2000 as
+	// unbounded, so a larger maxLength fails every request or is ignored.
+	openAIGrammarRepeatLimit = 2000
 	// OpenAIOutputContract identifies the structured reply format. It is part
 	// of the digest profile, so a change retries items that failed under the
 	// previous format.

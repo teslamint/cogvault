@@ -144,8 +144,9 @@ func TestOpenAIDigestPostsCompleteTextAndMetadata(t *testing.T) {
 	title, _ := props["title"].(map[string]any)
 	for name, s := range map[string]map[string]any{"title": title, "summary": summary, "tags": item("tags"),
 		"key_points": item("key_points"), "related": item("related"), "usage_terms.quote": recordProps["quote"].(map[string]any)} {
-		if n, ok := s["maxLength"].(float64); !ok || n <= 0 {
-			t.Fatalf("%s has no maxLength: %s", name, b)
+		// llama.cpp rejects or ignores a repetition of 2000 or more.
+		if n, ok := s["maxLength"].(float64); !ok || n <= 0 || n >= openAIGrammarRepeatLimit {
+			t.Fatalf("%s maxLength=%v, want 1 to %d: %s", name, s["maxLength"], openAIGrammarRepeatLimit-1, b)
 		}
 	}
 	if summary["maxLength"] != float64(openAISummaryMaxChars) {
