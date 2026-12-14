@@ -30,6 +30,19 @@ const (
 	openAISummaryMinChars = 400
 	// The key-point range the response schema asks for.
 	openAIMinKeyPoints, openAIMaxKeyPoints = 3, 10
+	// Upper string lengths in the response schema. A strict-schema server
+	// closes a string at its maxLength, so a model that repeats itself inside
+	// one field cannot run to max_tokens: one 98-page source hit the 16,384 cap
+	// once (2026-12-06) and the same request later finished in 679 tokens, and
+	// one stored summary repeated a sentence to 14,570 characters. In 648
+	// json-page-v1 pages the 99th percentiles were title 138, summary 1,220,
+	// key point 252, and related 94 characters (2026-12-14).
+	openAITitleMaxChars    = 300
+	openAISummaryMaxChars  = 3000
+	openAIKeyPointMaxChars = 500
+	openAITagMaxChars      = 100
+	openAIRelatedMaxChars  = 200
+	openAIQuoteMaxChars    = 2000
 	// OpenAIOutputContract identifies the structured reply format. It is part
 	// of the digest profile, so a change retries items that failed under the
 	// previous format.
@@ -141,7 +154,8 @@ func (o *OpenAI) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 	}
 	for _, choice := range result.Choices {
 		if choice.FinishReason == "length" {
-			// Deterministic for the same input and cap, so it must consume an attempt.
+			// Permanent, so a source whose page never fits does not retry on
+			// every run. The same request can also fit on a later try.
 			return nil, fmt.Errorf("llm.Digest %s: output reached max_tokens %d", req.SourcePath, openAIMaxTokens)
 		}
 		content := stripFence(choice.Message.Content)
@@ -175,17 +189,17 @@ const openAIReplyInstruction = "\n\nOutput ONLY a JSON object matching the respo
 var openAIPageSchema = map[string]any{
 	"type": "object",
 	"properties": map[string]any{
-		"title":      map[string]any{"type": "string", "minLength": 1},
+		"title":      map[string]any{"type": "string", "minLength": 1, "maxLength": openAITitleMaxChars},
 		"category":   map[string]any{"type": "string", "enum": []string{"article", "legal", "reference"}},
-		"tags":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 10},
-		"summary":    map[string]any{"type": "string", "minLength": openAISummaryMinChars},
-		"key_points": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": openAIMinKeyPoints, "maxItems": openAIMaxKeyPoints},
-		"related":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 10},
+		"tags":       map[string]any{"type": "array", "items": map[string]any{"type": "string", "maxLength": openAITagMaxChars}, "maxItems": 10},
+		"summary":    map[string]any{"type": "string", "minLength": openAISummaryMinChars, "maxLength": openAISummaryMaxChars},
+		"key_points": map[string]any{"type": "array", "items": map[string]any{"type": "string", "maxLength": openAIKeyPointMaxChars}, "minItems": openAIMinKeyPoints, "maxItems": openAIMaxKeyPoints},
+		"related":    map[string]any{"type": "array", "items": map[string]any{"type": "string", "maxLength": openAIRelatedMaxChars}, "maxItems": 10},
 		"usage_terms": map[string]any{"anyOf": []any{
 			map[string]any{"type": "null"},
 			map[string]any{
 				"type":                 "object",
-				"properties":           map[string]any{"quote": map[string]any{"type": "string"}},
+				"properties":           map[string]any{"quote": map[string]any{"type": "string", "maxLength": openAIQuoteMaxChars}},
 				"required":             []string{"quote"},
 				"additionalProperties": false,
 			},

@@ -274,8 +274,13 @@ under the markdown format retry once. It sends
 `reasoning_effort: "none"` and `max_tokens: 16384`: with reasoning enabled, a
 local reasoning model (Strata `iq3_s`) generated up to 40,000 tokens without a
 page, past both Strata's 300 s gateway wall (HTTP 502, transient) and the digest
-budget. `finish_reason: "length"` is permanent, because the same input and cap
-truncate again. HTTP classification matches `ollama`, plus an unloaded-model
+budget. Each schema string also has a `maxLength`, so a strict-schema server
+closes a string the model keeps repeating: one 98-page source reached the
+16,384-token cap once, and the same request later finished in 679 tokens. The
+adapter does not re-check these upper lengths, since a longer reply from a
+server that ignores `response_format` is still a usable page.
+`finish_reason: "length"` stays permanent, so a source whose page never fits
+does not retry on every run. HTTP classification matches `ollama`, plus an unloaded-model
 4xx message is transient. In both backends a failure while reading the
 response body (for example the digest deadline expiring after the headers, while
 a slow model is still generating) is transient. A reply with no usable choice is

@@ -130,6 +130,27 @@ func TestOpenAIDigestPostsCompleteTextAndMetadata(t *testing.T) {
 	if rf["type"] != "json_schema" || js["strict"] != true || summary["minLength"] != float64(openAISummaryMinChars) {
 		t.Fatalf("response_format=%s", b)
 	}
+	// Every model-written string has an upper length, so a model repeating
+	// itself inside one field is stopped before max_tokens.
+	item := func(name string) map[string]any {
+		p, _ := props[name].(map[string]any)
+		i, _ := p["items"].(map[string]any)
+		return i
+	}
+	usage, _ := props["usage_terms"].(map[string]any)
+	anyOf, _ := usage["anyOf"].([]any)
+	record, _ := anyOf[1].(map[string]any)
+	recordProps, _ := record["properties"].(map[string]any)
+	title, _ := props["title"].(map[string]any)
+	for name, s := range map[string]map[string]any{"title": title, "summary": summary, "tags": item("tags"),
+		"key_points": item("key_points"), "related": item("related"), "usage_terms.quote": recordProps["quote"].(map[string]any)} {
+		if n, ok := s["maxLength"].(float64); !ok || n <= 0 {
+			t.Fatalf("%s has no maxLength: %s", name, b)
+		}
+	}
+	if summary["maxLength"] != float64(openAISummaryMaxChars) {
+		t.Fatalf("summary maxLength=%v", summary["maxLength"])
+	}
 	if !strings.Contains(s, "in Korean") {
 		t.Fatalf("request lacks the Korean instruction: %s", s)
 	}
