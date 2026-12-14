@@ -2234,7 +2234,8 @@ nullable `usage_terms` (`quote`, at most 1,999). The system message tells the mo
 write the text fields in Korean, to keep `title` within 150 characters,
 `summary` within 1,500, and each key point within 300, to write key points in
 its own words, and to return `usage_terms: null` unless the
-source states its own terms. Cogvault renders the page from the reply: the
+source states its own terms. The user message repeats the Korean rule, in
+Korean, after the source text. Cogvault renders the page from the reply: the
 frontmatter (`title`, `type: source`, `source_path`, optional `category` and
 `tags`) and the `## 요약`, `## 핵심 포인트`, `## 관련 페이지` headings. A
 `usage_terms` record is kept only when its quote, with whitespace collapsed,

@@ -156,6 +156,14 @@ func TestOpenAIDigestPostsCompleteTextAndMetadata(t *testing.T) {
 	if !strings.Contains(s, "in Korean") {
 		t.Fatalf("request lacks the Korean instruction: %s", s)
 	}
+	// The Korean rule must also follow the source text; in the system message
+	// alone the model often answered English sources in English.
+	msgs, _ := got["messages"].([]any)
+	user, _ := msgs[len(msgs)-1].(map[string]any)
+	content, _ := user["content"].(string)
+	if !strings.HasSuffix(content, openAIKoreanReminder) || strings.Index(content, "complete source text") > strings.Index(content, openAIKoreanReminder) {
+		t.Fatalf("user message does not end with the Korean reminder after the source text: %q", content)
+	}
 	// The server cuts a string at maxLength mid-sentence, so the instruction
 	// asks for a shorter length than each schema limit.
 	if openAISummaryTargetChars < openAISummaryMinChars {
