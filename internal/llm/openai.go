@@ -30,13 +30,16 @@ const (
 	openAISummaryMinChars = 400
 	// The key-point range the response schema asks for.
 	openAIMinKeyPoints, openAIMaxKeyPoints = 3, 10
-	// Upper string lengths in the response schema. A strict-schema server
-	// closes a string at its maxLength, so a model that repeats itself inside
-	// one field cannot run to max_tokens: one 98-page source hit the 16,384 cap
-	// once (2026-12-06) and the same request later finished in 679 tokens, and
-	// one stored summary repeated a sentence to 14,570 characters. In 648
-	// json-page-v1 pages the 99th percentiles were title 138, summary 1,220,
-	// key point 252, and related 94 characters (2026-12-14).
+	// Upper string lengths, in characters, in the response schema. A
+	// strict-schema server closes a string at its maxLength, so a model that
+	// repeats itself inside one field stops growing that field. The limits
+	// bound characters, not tokens: they cap the page near 13,300 characters,
+	// which usually fits max_tokens but is not a guaranteed token bound. One
+	// 98-page source hit the 16,384 cap once (2026-12-06) and the same request
+	// later finished in 679 tokens; one json-page-v1 summary repeated a
+	// sentence to 14,570 characters. In 648 json-page-v1 pages the 99th
+	// percentiles were title 138, summary 1,220, key point 252, and related 94
+	// characters (2026-12-14).
 	openAITitleMaxChars    = 300
 	openAISummaryMaxChars  = 3000
 	openAIKeyPointMaxChars = 500
