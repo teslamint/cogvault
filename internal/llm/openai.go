@@ -107,7 +107,7 @@ func (o *OpenAI) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 		"model": o.model,
 		"messages": []map[string]string{
 			{"role": "system", "content": req.SchemaText + openAIReplyInstruction},
-			{"role": "user", "content": "Source path: " + req.SourcePath + "\nPage slug: " + req.PageSlug + "\nSource text:\n" + req.SourceText},
+			{"role": "user", "content": "Source path: " + req.SourcePath + "\nPage slug: " + req.PageSlug + "\nSource text:\n" + req.SourceText + openAIKoreanReminder},
 		},
 		"stream":           false,
 		"reasoning_effort": "none",
@@ -203,6 +203,15 @@ var openAIReplyInstruction = "\n\nOutput ONLY a JSON object matching the respons
 	fmt.Sprintf("Lengths: title at most %d characters, summary at most %d characters, each key point at most %d characters; ", openAITitleTargetChars, openAISummaryTargetChars, openAIKeyPointTargetChars) +
 	"write key points in your own words instead of copying source sentences. " +
 	"Write title, summary, key_points, and related in Korean, even when the source is in another language; keep names, code, and quoted terms as written."
+
+// openAIKoreanReminder repeats the Korean rule after the source text. With the
+// rule only in the system message, 93 of 651 wiki summaries were not Korean,
+// mostly from English sources (20% under 20,000 characters, 50% over 200,000).
+// In a replay of 15 sources x 3 runs (2026-12-14), 12 sources chosen for
+// non-Korean summaries went from 1 to 12 with mostly Korean summaries, and
+// the 3 Korean controls stayed Korean. Translating the title instead reached
+// 5 of 12.
+const openAIKoreanReminder = "\n\n---\n위 원문을 바탕으로 JSON을 작성하세요. 원문이 영어나 다른 언어여도 title, summary, key_points, related는 반드시 한국어로 쓰세요. 고유명사, 코드, 인용한 용어는 원문 그대로 둡니다."
 
 var openAIPageSchema = map[string]any{
 	"type": "object",

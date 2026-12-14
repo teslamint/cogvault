@@ -291,6 +291,14 @@ reached its limit (longest summary 1,916, key point 285). The old prompt cut
 one key point; one event is too few to show that the new prompt reduces cuts. The
 adapter does not re-check these upper lengths, since a longer reply from a
 server that ignores `response_format` is still a usable page.
+The user message ends with the Korean rule, in Korean, after the source text.
+With the rule only in the system message, 93 of 651 summaries were not Korean,
+mostly from English sources. In a replay of 15 sources, 3 runs each, the 12
+sources chosen for non-Korean summaries went from 1 to 12 with mostly Korean
+summaries (at least 2 of 3 runs), and the 3 Korean controls stayed Korean;
+asking for a translated title instead reached 5 of 12. Titles often stay in
+English, one of 45 replies copied a reminder sentence into its summary, and
+repeated summary sentences rose from 6 to 13 across the 45 replies.
 `finish_reason: "length"` stays permanent, so a source whose page never fits
 does not retry on every run. HTTP classification matches `ollama`, plus an unloaded-model
 4xx message is transient. In both backends a failure while reading the
