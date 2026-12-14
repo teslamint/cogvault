@@ -2231,7 +2231,9 @@ sends `reasoning_effort: "none"`, `max_tokens: 16384`, and a strict
 `category`, `tags` (each at most 100), `summary` (400 to 1,999 characters),
 `key_points` (3 to 10, each at most 500), `related` (each at most 200), and a
 nullable `usage_terms` (`quote`, at most 1,999). The system message tells the model to
-write the text fields in Korean and to return `usage_terms: null` unless the
+write the text fields in Korean, to keep `title` within 150 characters,
+`summary` within 1,500, and each key point within 300, to write key points in
+its own words, and to return `usage_terms: null` unless the
 source states its own terms. Cogvault renders the page from the reply: the
 frontmatter (`title`, `type: source`, `source_path`, optional `category` and
 `tags`) and the `## 요약`, `## 핵심 포인트`, `## 관련 페이지` headings. A

@@ -280,7 +280,13 @@ source reached the 16,384-token cap once, and the same request later finished
 in 679 tokens. The limits bound characters, not tokens, so they make the cap
 unlikely to be reached but do not guarantee it. Every limit is below 2,000,
 because llama.cpp compiles a string limit into a grammar repetition and
-rejects (build `b8635075`) or ignores (current master) one of 2,000 or more. The
+rejects (build `b8635075`) or ignores (current master) one of 2,000 or more.
+The server cuts a string at its limit mid-sentence, so the instruction asks for
+shorter lengths (title 150, summary 1,500, key point 300 characters) and for
+key points in the model's own words: the one key point cut at 500 copied source
+sentences. In 36 replays of 6 sources, key points over 300 characters fell from
+1 to 0 and cuts from 1 to 0; the Korean-summary rate did not change (27 and 25
+of 36). The
 adapter does not re-check these upper lengths, since a longer reply from a
 server that ignores `response_format` is still a usable page.
 `finish_reason: "length"` stays permanent, so a source whose page never fits

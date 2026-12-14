@@ -52,6 +52,13 @@ const (
 	// whole grammar at max >= 2000, and current master treats max > 2000 as
 	// unbounded, so a larger maxLength fails every request or is ignored.
 	openAIGrammarRepeatLimit = 2000
+	// Lengths the instruction asks for. The server cuts a string at its
+	// maxLength without ending the sentence, so the model is asked to stop
+	// well before it: with no stated length, a key point that copied source
+	// sentences was cut mid-word at 500 characters (2026-12-14 replay).
+	openAITitleTargetChars    = 150
+	openAISummaryTargetChars  = 1500
+	openAIKeyPointTargetChars = 300
 	// OpenAIOutputContract identifies the structured reply format. It is part
 	// of the digest profile, so a change retries items that failed under the
 	// previous format.
@@ -189,11 +196,13 @@ func (o *OpenAI) Digest(ctx context.Context, req DigestRequest) (*DigestResult, 
 	return &DigestResult{Raw: respBody}, fmt.Errorf("llm.Digest %s: no usable response choice", req.SourcePath)
 }
 
-const openAIReplyInstruction = "\n\nOutput ONLY a JSON object matching the response schema; cogvault writes the frontmatter and the section headings from it. " +
-	"Write title, summary, key_points, and related in Korean, even when the source is in another language; keep names, code, and quoted terms as written. " +
+var openAIReplyInstruction = "\n\nOutput ONLY a JSON object matching the response schema; cogvault writes the frontmatter and the section headings from it. " +
 	"title: the source document's own title. summary: the text of the 요약 section, 3 to 6 sentences. key_points: the items of the 핵심 포인트 section. " +
 	"related: topics of related wiki pages. usage_terms: null unless the source text explicitly states a license, copyright notice, or usage condition for itself; " +
-	"then copy that exact sentence from the source text into quote. Never infer usage terms."
+	"then copy that exact sentence from the source text into quote. Never infer usage terms. " +
+	fmt.Sprintf("Lengths: title at most %d characters, summary at most %d characters, each key point at most %d characters; ", openAITitleTargetChars, openAISummaryTargetChars, openAIKeyPointTargetChars) +
+	"write key points in your own words instead of copying source sentences. " +
+	"Write title, summary, key_points, and related in Korean, even when the source is in another language; keep names, code, and quoted terms as written."
 
 var openAIPageSchema = map[string]any{
 	"type": "object",
