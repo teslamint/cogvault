@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -154,6 +155,26 @@ func TestOpenAIDigestPostsCompleteTextAndMetadata(t *testing.T) {
 	}
 	if !strings.Contains(s, "in Korean") {
 		t.Fatalf("request lacks the Korean instruction: %s", s)
+	}
+	// The server cuts a string at maxLength mid-sentence, so the instruction
+	// asks for a shorter length than each schema limit.
+	if openAISummaryTargetChars < openAISummaryMinChars {
+		t.Fatalf("summary target %d is below the schema minimum %d", openAISummaryTargetChars, openAISummaryMinChars)
+	}
+	for _, c := range []struct {
+		field          string
+		target, schema int
+	}{
+		{"title", openAITitleTargetChars, openAITitleMaxChars},
+		{"summary", openAISummaryTargetChars, openAISummaryMaxChars},
+		{"each key point", openAIKeyPointTargetChars, openAIKeyPointMaxChars},
+	} {
+		if c.target >= c.schema {
+			t.Fatalf("%s target %d is not below the schema limit %d", c.field, c.target, c.schema)
+		}
+		if !strings.Contains(s, fmt.Sprintf("%s at most %d characters", c.field, c.target)) {
+			t.Fatalf("instruction lacks the %s length %d: %s", c.field, c.target, s)
+		}
 	}
 }
 
