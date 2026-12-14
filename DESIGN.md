@@ -284,10 +284,11 @@ rejects (build `b8635075`) or ignores (current master) one of 2,000 or more.
 The server cuts a string at its limit mid-sentence, so the instruction asks for
 shorter lengths (title 150, summary 1,500, key point 300 characters) and for
 key points in the model's own words: the one key point cut at 500 copied source
-sentences. A replay of 6 sources, 36 runs per prompt, showed no regression:
-every run ended with `stop`, no field reached its limit under the new prompt,
-and Korean summaries were 27 and 25 of 36. The old prompt cut one key point;
-one event is too few to show that the new prompt reduces cuts. The
+sentences. In a replay of 6 sources, 36 runs per prompt, every run ended with
+`stop`; Korean summaries were 27 of 36 with the old prompt and 25 with the new
+one. Only summaries and key points were measured: under the new prompt none
+reached its limit (longest summary 1,916, key point 285). The old prompt cut
+one key point; one event is too few to show that the new prompt reduces cuts. The
 adapter does not re-check these upper lengths, since a longer reply from a
 server that ignores `response_format` is still a usable page.
 `finish_reason: "length"` stays permanent, so a source whose page never fits
