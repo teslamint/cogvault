@@ -311,15 +311,18 @@ func TestMissingPageWithOverlongNFDNameIsNotFound(t *testing.T) {
 	}
 }
 
-// Off macOS the two spellings can be separate files, so the fallback stays
-// off: an NFC request must not reach, overwrite, or delete a different NFD
-// file.
-func TestNFDFallbackOffOutsideDarwin(t *testing.T) {
-	if runtime.GOOS == "darwin" {
-		t.Skip("APFS gives both spellings one file; the fallback is on")
-	}
+// By default the fallback is off: an NFC request must not reach, overwrite,
+// or delete a different NFD file. Off macOS, EnableNFDFallback keeps it off.
+func TestNFDFallbackOffByDefaultAndOutsideDarwin(t *testing.T) {
 	root := t.TempDir()
 	store := newTestStorage(t, root, &config.Config{})
+	if store.nfdFallback {
+		t.Fatal("NewFSStorage enabled the NFD fallback by default")
+	}
+	if runtime.GOOS == "darwin" {
+		t.Skip("APFS gives both spellings one file, so the file check cannot see a difference")
+	}
+	store.EnableNFDFallback()
 	nfc := norm.NFC.String("sources/다른-파일.md")
 	nfdAbs := filepath.Join(root, norm.NFD.String(nfc))
 	mustWriteFile(t, nfdAbs, "other page")

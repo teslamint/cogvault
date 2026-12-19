@@ -147,6 +147,7 @@ func executeIngest(cmd *cobra.Command, origin string, scheduled bool, onEvent fu
 		return nil, err
 	}
 	defer idx.Close()
+	store.EnableNFDFallback()
 
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 

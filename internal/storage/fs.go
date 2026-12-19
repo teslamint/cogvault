@@ -22,20 +22,30 @@ type FSStorage struct {
 	root string
 	cfg  *config.Config
 	mu   sync.Mutex
-	// nfdFallback enables the NFD retry in nfdAlias. It is on only where
-	// the NFC and NFD spellings always name one file (APFS and the macOS
-	// SMB client), so the retry can never reach a different file. On a
-	// normalization-sensitive filesystem the two spellings can be separate
-	// files, and the retry would read, overwrite, or delete the wrong one.
+	// nfdFallback enables the NFD retry in nfdAlias. It is off by default:
+	// on a normalization-sensitive filesystem the NFC and NFD spellings can
+	// be two different files, and the retry would read, overwrite, or delete
+	// one the caller never named. Only ingest turns it on, and only on macOS
+	// (EnableNFDFallback).
 	nfdFallback bool
 }
 
 func NewFSStorage(root string, cfg *config.Config) *FSStorage {
 	return &FSStorage{
-		root:        root,
-		cfg:         cfg,
-		nfdFallback: runtime.GOOS == "darwin",
+		root: root,
+		cfg:  cfg,
 	}
+}
+
+// EnableNFDFallback turns on the NFD retry for this store when the process
+// runs on macOS. Ingest calls it for the wiki it owns: there the macOS SMB
+// client can stop resolving an NFC page name after a directory listing while
+// the NFD name the server stores still resolves, and a missed lookup would
+// make ingest re-digest and overwrite an existing page. The retry is not a
+// general file-name policy, so MCP tools and other commands keep exact-path
+// lookups.
+func (fs *FSStorage) EnableNFDFallback() {
+	fs.nfdFallback = runtime.GOOS == "darwin"
 }
 
 func (fs *FSStorage) Read(path string) ([]byte, error) {
