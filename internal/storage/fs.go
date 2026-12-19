@@ -40,7 +40,7 @@ func NewFSStorage(root string, cfg *config.Config) *FSStorage {
 // EnableNFDFallback turns on the NFD retry for this store when the process
 // runs on macOS. Ingest calls it for the wiki it owns: there the macOS SMB
 // client can stop resolving an NFC page name after a directory listing while
-// the NFD name the server stores still resolves, and a missed lookup would
+// the NFD name it presents still resolves, and a missed lookup would
 // make ingest re-digest and overwrite an existing page. The retry is not a
 // general file-name policy, so MCP tools and other commands keep exact-path
 // lookups.
@@ -426,7 +426,7 @@ func (fs *FSStorage) existingPath(absPath, cleaned string) (string, error) {
 // spelling differs and exists, or "" when it does not. Ingest stores page
 // paths in NFC, but the NAS SMB client on macOS can stop resolving an NFC
 // name after a directory listing while still resolving the NFD name the
-// server stores, so a lookup that misses retries the NFD spelling. The
+// client presents, so a lookup that misses retries the NFD spelling. The
 // alias goes through resolvePath, so a symlink on it is rejected the same
 // way as on the original path; isExcludeRead already compared the original
 // path in NFC, which covers the alias.
