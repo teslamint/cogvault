@@ -354,7 +354,8 @@ func (fs *FSStorage) Stat(path string) (int64, time.Time, error) {
 // name after a directory listing while still resolving the NFD name the
 // server stores, so a lookup that misses retries the NFD spelling. The
 // alias goes through resolvePath, so a symlink on it is rejected the same
-// way as on the original path.
+// way as on the original path; isExcludeRead already compared the original
+// path in NFC, which covers the alias.
 func (fs *FSStorage) nfdAlias(cleaned string) (string, error) {
 	nfd := norm.NFD.String(cleaned)
 	if nfd == cleaned {
@@ -410,10 +411,13 @@ func (fs *FSStorage) resolvePath(path string) (string, string, error) {
 	return absPath, cleaned, nil
 }
 
+// isExcludeRead compares in NFC so an entry and a path that differ only in
+// Unicode normalization match: APFS and the SMB client resolve either
+// spelling to the same file.
 func (fs *FSStorage) isExcludeRead(path string) bool {
-	cleanedPath := filepath.Clean(path)
+	cleanedPath := norm.NFC.String(filepath.Clean(path))
 	for _, entry := range fs.cfg.ExcludeRead {
-		if adapter.HasPathPrefix(cleanedPath, filepath.Clean(entry)) {
+		if adapter.HasPathPrefix(cleanedPath, norm.NFC.String(filepath.Clean(entry))) {
 			return true
 		}
 	}

@@ -214,6 +214,24 @@ func TestStatAndReadFallBackToNFDName(t *testing.T) {
 	}
 }
 
+// An exclude_read entry spelled in NFD must still block a caller that passes
+// the NFC spelling, whether the filesystem opens the NFC name directly (APFS)
+// or only through the NFD fallback (Linux, the macOS SMB client).
+func TestNFDFallbackHonorsExcludeRead(t *testing.T) {
+	root := t.TempDir()
+	private := norm.NFD.String("비공개")
+	store := newTestStorage(t, root, &config.Config{ExcludeRead: []string{private}})
+	mustWriteFile(t, filepath.Join(root, private, "secret.md"), "secret")
+	nfc := norm.NFC.String("비공개/secret.md")
+
+	if _, _, err := store.Stat(nfc); !errors.Is(err, cverr.ErrPermission) {
+		t.Fatalf("Stat(NFC) error = %v, want ErrPermission", err)
+	}
+	if data, err := store.Read(nfc); !errors.Is(err, cverr.ErrPermission) {
+		t.Fatalf("Read(NFC) = %q, %v; want ErrPermission", data, err)
+	}
+}
+
 func TestStatNFDFallbackRejectsSymlink(t *testing.T) {
 	root := t.TempDir()
 	store := newTestStorage(t, root, &config.Config{})
