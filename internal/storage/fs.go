@@ -278,6 +278,13 @@ func (fs *FSStorage) Exists(path string) (bool, error) {
 		return false, nil
 	}
 
+	absPath, err = fs.existingPath(absPath, cleaned)
+	if errors.Is(err, cverr.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("storage.Exists %s: %w", path, err)
+	}
 	_, err = os.Stat(absPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -331,6 +338,13 @@ func (fs *FSStorage) IsFile(path string) (bool, error) {
 		return false, nil
 	}
 
+	absPath, err = fs.existingPath(absPath, cleaned)
+	if errors.Is(err, cverr.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("storage.IsFile %s: %w", path, err)
+	}
 	info, err := os.Stat(absPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil

@@ -251,6 +251,17 @@ func TestMutatorsFallBackToNFDName(t *testing.T) {
 	if err != nil || !same {
 		t.Fatalf("SameFile(NFC, NFC) = %v, %v; want true", same, err)
 	}
+
+	// Existence guards must agree with Write, which now reaches this file.
+	if ok, err := store.Exists(nfc("sources/원본.md")); err != nil || !ok {
+		t.Fatalf("Exists(NFC) = %v, %v; want true", ok, err)
+	}
+	if ok, err := store.IsFile(nfc("sources/원본.md")); err != nil || !ok {
+		t.Fatalf("IsFile(NFC) = %v, %v; want true", ok, err)
+	}
+	if ok, err := store.Exists(nfc("sources/없음.md")); err != nil || ok {
+		t.Fatalf("Exists(missing) = %v, %v; want false", ok, err)
+	}
 }
 
 // Write must update an existing NFD-named file in place, not create a second
