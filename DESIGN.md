@@ -118,7 +118,12 @@ type FSStorage struct { root string; cfg *config.Config; mu sync.Mutex }
 per-method checks). The v1 `Write` wiki-prefix check is **deleted**: the whole
 root is writable except `_schema.md` (guarded via `cfg.SchemaPath()`). New
 `Stat(path) (int64, time.Time, error)` uses `resolvePath` + `os.Stat` with the
-existing error mapping, feeding the index stat-gate. `Exists(path)` checks for
+existing error mapping, feeding the index stat-gate. When the path is missing,
+`Stat` and `Read` retry the NFD spelling of the name (through `resolvePath`,
+so a symlink is still rejected): the macOS SMB client can stop resolving an NFC
+name after a directory listing while the NFD name still resolves, and ingest
+would otherwise treat the page as missing and re-digest its source.
+`Exists(path)` checks for
 any existing path; `IsFile(path) (bool, error)` returns true only for regular
 files and, like every method, rejects a symlink component with `ErrSymlink`;
 excluded-read and missing paths return false.

@@ -12,6 +12,7 @@ import (
 	"github.com/teslamint/cogvault/internal/adapter"
 	"github.com/teslamint/cogvault/internal/config"
 	cverr "github.com/teslamint/cogvault/internal/errors"
+	"golang.org/x/text/unicode/norm"
 )
 
 func TestReadWriteAndExists(t *testing.T) {
@@ -182,6 +183,54 @@ func TestStat(t *testing.T) {
 	_, _, err = store.Stat("private/secret.md")
 	if !errors.Is(err, cverr.ErrPermission) {
 		t.Fatalf("Stat() exclude_read error = %v, want ErrPermission", err)
+	}
+}
+
+// A page stored under its NFD name must still be found by the NFC path
+// ingest records. On a case- and normalization-sensitive filesystem (Linux
+// CI) the two names are distinct, which is how the macOS SMB client behaves
+// after a directory listing; without the fallback, ingest treats the page as
+// missing and re-digests its source.
+func TestStatAndReadFallBackToNFDName(t *testing.T) {
+	root := t.TempDir()
+	store := newTestStorage(t, root, &config.Config{})
+	nfc := norm.NFC.String("sources/한글-페이지.md")
+	mustWriteFile(t, filepath.Join(root, norm.NFD.String(nfc)), "nfd body")
+
+	size, _, err := store.Stat(nfc)
+	if err != nil {
+		t.Fatalf("Stat(NFC) error = %v, want the NFD-named page", err)
+	}
+	if size != int64(len("nfd body")) {
+		t.Fatalf("Stat(NFC) size = %d, want %d", size, len("nfd body"))
+	}
+	data, err := store.Read(nfc)
+	if err != nil || string(data) != "nfd body" {
+		t.Fatalf("Read(NFC) = %q, %v; want the NFD-named page", data, err)
+	}
+
+	if _, _, err := store.Stat(norm.NFC.String("sources/없는-페이지.md")); !errors.Is(err, cverr.ErrNotFound) {
+		t.Fatalf("Stat(missing) error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestStatNFDFallbackRejectsSymlink(t *testing.T) {
+	root := t.TempDir()
+	store := newTestStorage(t, root, &config.Config{})
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	mustWriteFile(t, outside, "outside")
+	nfc := norm.NFC.String("sources/한글-링크.md")
+	if err := os.MkdirAll(filepath.Join(root, "sources"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, norm.NFD.String(nfc))); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Stat(nfc); !errors.Is(err, cverr.ErrSymlink) {
+		t.Fatalf("Stat(NFC) error = %v, want ErrSymlink", err)
+	}
+	if _, err := store.Read(nfc); !errors.Is(err, cverr.ErrSymlink) {
+		t.Fatalf("Read(NFC) error = %v, want ErrSymlink", err)
 	}
 }
 

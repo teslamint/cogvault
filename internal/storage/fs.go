@@ -13,6 +13,7 @@ import (
 	"github.com/teslamint/cogvault/internal/config"
 	cverr "github.com/teslamint/cogvault/internal/errors"
 	"github.com/teslamint/cogvault/internal/terms"
+	"golang.org/x/text/unicode/norm"
 )
 
 type FSStorage struct {
@@ -38,6 +39,16 @@ func (fs *FSStorage) Read(path string) ([]byte, error) {
 	}
 
 	data, err := os.ReadFile(absPath)
+	if errors.Is(err, os.ErrNotExist) {
+		alt, altErr := fs.nfdAlias(cleaned)
+		if altErr != nil {
+			return nil, fmt.Errorf("storage.Read %s: %w", path, altErr)
+		}
+		if alt == "" {
+			return nil, fmt.Errorf("storage.Read %s: %w", path, cverr.ErrNotFound)
+		}
+		data, err = os.ReadFile(alt)
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("storage.Read %s: %w", path, cverr.ErrNotFound)
 	}
@@ -319,12 +330,51 @@ func (fs *FSStorage) Stat(path string) (int64, time.Time, error) {
 
 	info, err := os.Stat(absPath)
 	if errors.Is(err, os.ErrNotExist) {
+		alt, altErr := fs.nfdAlias(cleaned)
+		if altErr != nil {
+			return 0, time.Time{}, fmt.Errorf("storage.Stat %s: %w", path, altErr)
+		}
+		if alt == "" {
+			return 0, time.Time{}, fmt.Errorf("storage.Stat %s: %w", path, cverr.ErrNotFound)
+		}
+		info, err = os.Stat(alt)
+	}
+	if errors.Is(err, os.ErrNotExist) {
 		return 0, time.Time{}, fmt.Errorf("storage.Stat %s: %w", path, cverr.ErrNotFound)
 	}
 	if err != nil {
 		return 0, time.Time{}, fmt.Errorf("storage.Stat %s: %w", path, err)
 	}
 	return info.Size(), info.ModTime(), nil
+}
+
+// nfdAlias returns the absolute path of the NFD spelling of cleaned when that
+// spelling differs and exists, or "" when it does not. Ingest stores page
+// paths in NFC, but the NAS SMB client on macOS can stop resolving an NFC
+// name after a directory listing while still resolving the NFD name the
+// server stores, so a lookup that misses retries the NFD spelling. The
+// alias goes through resolvePath, so a symlink on it is rejected the same
+// way as on the original path.
+func (fs *FSStorage) nfdAlias(cleaned string) (string, error) {
+	nfd := norm.NFD.String(cleaned)
+	if nfd == cleaned {
+		return "", nil
+	}
+	absPath, _, err := fs.resolvePath(nfd)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(absPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", cverr.ErrSymlink
+	}
+	return absPath, nil
 }
 
 func (fs *FSStorage) resolvePath(path string) (string, string, error) {
