@@ -214,6 +214,45 @@ func TestStatAndReadFallBackToNFDName(t *testing.T) {
 	}
 }
 
+// Delete, Move, and SameFile must reach an NFD-named page by its NFC path,
+// and Move must not replace an NFD-named destination it failed to see.
+func TestMutatorsFallBackToNFDName(t *testing.T) {
+	root := t.TempDir()
+	store := newTestStorage(t, root, &config.Config{})
+	nfc := func(s string) string { return norm.NFC.String(s) }
+	put := func(p, body string) { mustWriteFile(t, filepath.Join(root, norm.NFD.String(nfc(p))), body) }
+
+	put("sources/지울-페이지.md", "x")
+	if err := store.Delete(nfc("sources/지울-페이지.md")); err != nil {
+		t.Fatalf("Delete(NFC) error = %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, norm.NFD.String(nfc("sources/지울-페이지.md")))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Delete left the NFD file: %v", err)
+	}
+
+	put("sources/옮길-페이지.md", "move")
+	if err := store.Move(nfc("sources/옮길-페이지.md"), "archive/moved.md"); err != nil {
+		t.Fatalf("Move(NFC src) error = %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(root, "archive", "moved.md")); err != nil || string(b) != "move" {
+		t.Fatalf("Move result = %q, %v", b, err)
+	}
+
+	put("sources/원본.md", "src")
+	put("sources/있는-대상.md", "keep")
+	if err := store.Move(nfc("sources/원본.md"), nfc("sources/있는-대상.md")); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("Move onto NFD-named destination error = %v, want ErrExist", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, norm.NFD.String(nfc("sources/있는-대상.md")))); string(b) != "keep" {
+		t.Fatalf("destination overwritten: %q", b)
+	}
+
+	same, err := store.SameFile(nfc("sources/원본.md"), nfc("sources/원본.md"))
+	if err != nil || !same {
+		t.Fatalf("SameFile(NFC, NFC) = %v, %v; want true", same, err)
+	}
+}
+
 // An exclude_read entry spelled in NFD must still block a caller that passes
 // the NFC spelling, whether the filesystem opens the NFC name directly (APFS)
 // or only through the NFD fallback (Linux, the macOS SMB client).

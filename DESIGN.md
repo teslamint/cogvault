@@ -119,7 +119,8 @@ per-method checks). The v1 `Write` wiki-prefix check is **deleted**: the whole
 root is writable except `_schema.md` (guarded via `cfg.SchemaPath()`). New
 `Stat(path) (int64, time.Time, error)` uses `resolvePath` + `os.Stat` with the
 existing error mapping, feeding the index stat-gate. When the path is missing,
-`Stat` and `Read` retry the NFD spelling of the name (through `resolvePath`,
+`Stat`, `Read`, `Delete`, `Move` (source and destination), and `SameFile` retry
+the NFD spelling of the name (through `resolvePath`,
 so a symlink is still rejected; `exclude_read` entries and paths compare in
 NFC, so an excluded path stays excluded in either spelling): the macOS SMB
 client can stop resolving an NFC

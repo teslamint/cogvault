@@ -125,6 +125,10 @@ func (fs *FSStorage) Delete(path string) error {
 		return fmt.Errorf("storage.Delete %s: %w", path, cverr.ErrPermission)
 	}
 
+	absPath, err = fs.existingPath(absPath, cleaned)
+	if err != nil {
+		return fmt.Errorf("storage.Delete %s: %w", path, err)
+	}
 	if err := os.Remove(absPath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("storage.Delete %s: %w", path, cverr.ErrNotFound)
@@ -185,15 +189,16 @@ func (fs *FSStorage) Move(src, dst string) error {
 		return fmt.Errorf("storage.Move %s: %w", dst, cverr.ErrPermission)
 	}
 
-	if _, err := os.Stat(absSrc); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("storage.Move %s: %w", src, cverr.ErrNotFound)
-	} else if err != nil {
+	absSrc, err = fs.existingPath(absSrc, cleanedSrc)
+	if err != nil {
 		return fmt.Errorf("storage.Move %s: %w", src, err)
 	}
 
-	if _, err := os.Stat(absDst); err == nil {
+	// The destination check also tries the NFD spelling: a missed lookup
+	// would otherwise let the rename replace an existing page.
+	if _, err := fs.existingPath(absDst, cleanedDst); err == nil {
 		return fmt.Errorf("storage.Move %s: %w", dst, os.ErrExist)
-	} else if !errors.Is(err, os.ErrNotExist) {
+	} else if !errors.Is(err, cverr.ErrNotFound) {
 		return fmt.Errorf("storage.Move %s: %w", dst, err)
 	}
 
@@ -290,6 +295,10 @@ func (fs *FSStorage) statForSameFile(path string) (os.FileInfo, error) {
 	if fs.isExcludeRead(cleaned) {
 		return nil, fmt.Errorf("storage.SameFile %s: %w", path, cverr.ErrPermission)
 	}
+	absPath, err = fs.existingPath(absPath, cleaned)
+	if err != nil {
+		return nil, fmt.Errorf("storage.SameFile %s: %w", path, err)
+	}
 	info, err := os.Stat(absPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("storage.SameFile %s: %w", path, cverr.ErrNotFound)
@@ -346,6 +355,26 @@ func (fs *FSStorage) Stat(path string) (int64, time.Time, error) {
 		return 0, time.Time{}, fmt.Errorf("storage.Stat %s: %w", path, err)
 	}
 	return info.Size(), info.ModTime(), nil
+}
+
+// existingPath returns absPath when it exists, else the NFD alias of cleaned
+// when that exists. A miss in both spellings returns cverr.ErrNotFound.
+func (fs *FSStorage) existingPath(absPath, cleaned string) (string, error) {
+	_, err := os.Lstat(absPath)
+	if err == nil {
+		return absPath, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	alt, err := fs.nfdAlias(cleaned)
+	if err != nil {
+		return "", err
+	}
+	if alt == "" {
+		return "", cverr.ErrNotFound
+	}
+	return alt, nil
 }
 
 // nfdAlias returns the absolute path of the NFD spelling of cleaned when that
