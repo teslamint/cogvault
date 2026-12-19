@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -21,12 +22,19 @@ type FSStorage struct {
 	root string
 	cfg  *config.Config
 	mu   sync.Mutex
+	// nfdFallback enables the NFD retry in nfdAlias. It is on only where
+	// the NFC and NFD spellings always name one file (APFS and the macOS
+	// SMB client), so the retry can never reach a different file. On a
+	// normalization-sensitive filesystem the two spellings can be separate
+	// files, and the retry would read, overwrite, or delete the wrong one.
+	nfdFallback bool
 }
 
 func NewFSStorage(root string, cfg *config.Config) *FSStorage {
 	return &FSStorage{
-		root: root,
-		cfg:  cfg,
+		root:        root,
+		cfg:         cfg,
+		nfdFallback: runtime.GOOS == "darwin",
 	}
 }
 
@@ -413,6 +421,9 @@ func (fs *FSStorage) existingPath(absPath, cleaned string) (string, error) {
 // way as on the original path; isExcludeRead already compared the original
 // path in NFC, which covers the alias.
 func (fs *FSStorage) nfdAlias(cleaned string) (string, error) {
+	if !fs.nfdFallback {
+		return "", nil
+	}
 	nfd := norm.NFD.String(cleaned)
 	if nfd == cleaned {
 		return "", nil

@@ -120,7 +120,11 @@ root is writable except `_schema.md` (guarded via `cfg.SchemaPath()`). New
 `Stat(path) (int64, time.Time, error)` uses `resolvePath` + `os.Stat` with the
 existing error mapping, feeding the index stat-gate. When the path is missing,
 `Stat`, `Read`, `Write`, `Delete`, `Move` (source and destination), `SameFile`,
-`Exists`, and `IsFile` retry the NFD spelling of the name. `Write` updates an existing
+`Exists`, and `IsFile` retry the NFD spelling of the name, on macOS only:
+there APFS and the SMB client always give both spellings one file, so the
+retry cannot reach a different file. On a normalization-sensitive filesystem
+(Linux) the two spellings can be separate files, so the retry stays off.
+`Write` updates an existing
 NFD-named file instead of creating a second spelling, and an NFD name too long
 for the filesystem counts as no alias. The alias goes through `resolvePath`,
 so a symlink is still rejected; `exclude_read` entries and paths compare in
