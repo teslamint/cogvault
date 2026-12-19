@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/teslamint/cogvault/internal/adapter"
 	"github.com/teslamint/cogvault/internal/config"
 	cverr "github.com/teslamint/cogvault/internal/errors"
+	"golang.org/x/text/unicode/norm"
 )
 
 func TestReadWriteAndExists(t *testing.T) {
@@ -182,6 +184,201 @@ func TestStat(t *testing.T) {
 	_, _, err = store.Stat("private/secret.md")
 	if !errors.Is(err, cverr.ErrPermission) {
 		t.Fatalf("Stat() exclude_read error = %v, want ErrPermission", err)
+	}
+}
+
+// A page stored under its NFD name must still be found by the NFC path
+// ingest records. On a case- and normalization-sensitive filesystem (Linux
+// CI) the two names are distinct, which is how the macOS SMB client behaves
+// after a directory listing; without the fallback, ingest treats the page as
+// missing and re-digests its source.
+func TestStatAndReadFallBackToNFDName(t *testing.T) {
+	root := t.TempDir()
+	store := newNFDTestStorage(t, root, &config.Config{})
+	nfc := norm.NFC.String("sources/한글-페이지.md")
+	mustWriteFile(t, filepath.Join(root, norm.NFD.String(nfc)), "nfd body")
+
+	size, _, err := store.Stat(nfc)
+	if err != nil {
+		t.Fatalf("Stat(NFC) error = %v, want the NFD-named page", err)
+	}
+	if size != int64(len("nfd body")) {
+		t.Fatalf("Stat(NFC) size = %d, want %d", size, len("nfd body"))
+	}
+	data, err := store.Read(nfc)
+	if err != nil || string(data) != "nfd body" {
+		t.Fatalf("Read(NFC) = %q, %v; want the NFD-named page", data, err)
+	}
+
+	if _, _, err := store.Stat(norm.NFC.String("sources/없는-페이지.md")); !errors.Is(err, cverr.ErrNotFound) {
+		t.Fatalf("Stat(missing) error = %v, want ErrNotFound", err)
+	}
+}
+
+// Delete, Move, and SameFile must reach an NFD-named page by its NFC path,
+// and Move must not replace an NFD-named destination it failed to see.
+func TestMutatorsFallBackToNFDName(t *testing.T) {
+	root := t.TempDir()
+	store := newNFDTestStorage(t, root, &config.Config{})
+	nfc := func(s string) string { return norm.NFC.String(s) }
+	put := func(p, body string) { mustWriteFile(t, filepath.Join(root, norm.NFD.String(nfc(p))), body) }
+
+	put("sources/지울-페이지.md", "x")
+	if err := store.Delete(nfc("sources/지울-페이지.md")); err != nil {
+		t.Fatalf("Delete(NFC) error = %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, norm.NFD.String(nfc("sources/지울-페이지.md")))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Delete left the NFD file: %v", err)
+	}
+
+	put("sources/옮길-페이지.md", "move")
+	if err := store.Move(nfc("sources/옮길-페이지.md"), "archive/moved.md"); err != nil {
+		t.Fatalf("Move(NFC src) error = %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(root, "archive", "moved.md")); err != nil || string(b) != "move" {
+		t.Fatalf("Move result = %q, %v", b, err)
+	}
+
+	put("sources/원본.md", "src")
+	put("sources/있는-대상.md", "keep")
+	if err := store.Move(nfc("sources/원본.md"), nfc("sources/있는-대상.md")); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("Move onto NFD-named destination error = %v, want ErrExist", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, norm.NFD.String(nfc("sources/있는-대상.md")))); string(b) != "keep" {
+		t.Fatalf("destination overwritten: %q", b)
+	}
+
+	same, err := store.SameFile(nfc("sources/원본.md"), nfc("sources/원본.md"))
+	if err != nil || !same {
+		t.Fatalf("SameFile(NFC, NFC) = %v, %v; want true", same, err)
+	}
+
+	// Existence guards must agree with Write, which now reaches this file.
+	if ok, err := store.Exists(nfc("sources/원본.md")); err != nil || !ok {
+		t.Fatalf("Exists(NFC) = %v, %v; want true", ok, err)
+	}
+	if ok, err := store.IsFile(nfc("sources/원본.md")); err != nil || !ok {
+		t.Fatalf("IsFile(NFC) = %v, %v; want true", ok, err)
+	}
+	if ok, err := store.Exists(nfc("sources/없음.md")); err != nil || ok {
+		t.Fatalf("Exists(missing) = %v, %v; want false", ok, err)
+	}
+}
+
+// Write must update an existing NFD-named file in place, not create a second
+// NFC-named file beside it.
+func TestWriteUpdatesNFDNamedFile(t *testing.T) {
+	root := t.TempDir()
+	store := newNFDTestStorage(t, root, &config.Config{})
+	nfc := norm.NFC.String("sources/갱신.txt")
+	nfdAbs := filepath.Join(root, norm.NFD.String(nfc))
+	mustWriteFile(t, nfdAbs, "old")
+
+	if err := store.Write(nfc, []byte("new")); err != nil {
+		t.Fatalf("Write(NFC) error = %v", err)
+	}
+	if b, _ := os.ReadFile(nfdAbs); string(b) != "new" {
+		t.Fatalf("NFD file = %q, want updated in place", b)
+	}
+	ents, err := os.ReadDir(filepath.Join(root, "sources"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ents) != 1 {
+		t.Fatalf("sources/ has %d entries, want 1 (no second spelling)", len(ents))
+	}
+}
+
+// A missing page whose NFD spelling exceeds the name-length limit is still
+// reported as not found, not as an internal error.
+func TestMissingPageWithOverlongNFDNameIsNotFound(t *testing.T) {
+	root := t.TempDir()
+	store := newNFDTestStorage(t, root, &config.Config{})
+	// 80 precomposed syllables: 240 bytes in NFC, 560 in NFD (limit 255).
+	name := "sources/" + strings.Repeat("한", 80) + ".md"
+	// The folder must exist, or the lookup stops there before the name.
+	if err := os.MkdirAll(filepath.Join(root, "sources"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Stat(name); !errors.Is(err, cverr.ErrNotFound) {
+		t.Fatalf("Stat() error = %v, want ErrNotFound", err)
+	}
+	if _, err := store.Read(name); !errors.Is(err, cverr.ErrNotFound) {
+		t.Fatalf("Read() error = %v, want ErrNotFound", err)
+	}
+	if err := store.Delete(name); !errors.Is(err, cverr.ErrNotFound) {
+		t.Fatalf("Delete() error = %v, want ErrNotFound", err)
+	}
+}
+
+// By default the fallback is off: an NFC request must not reach, overwrite,
+// or delete a different NFD file. Off macOS, EnableNFDFallback keeps it off.
+func TestNFDFallbackOffByDefaultAndOutsideDarwin(t *testing.T) {
+	root := t.TempDir()
+	store := newTestStorage(t, root, &config.Config{})
+	if store.nfdFallback {
+		t.Fatal("NewFSStorage enabled the NFD fallback by default")
+	}
+	if runtime.GOOS == "darwin" {
+		t.Skip("APFS gives both spellings one file, so the file check cannot see a difference")
+	}
+	store.EnableNFDFallback()
+	nfc := norm.NFC.String("sources/다른-파일.md")
+	nfdAbs := filepath.Join(root, norm.NFD.String(nfc))
+	mustWriteFile(t, nfdAbs, "other page")
+
+	if _, _, err := store.Stat(nfc); !errors.Is(err, cverr.ErrNotFound) {
+		t.Fatalf("Stat(NFC) error = %v, want ErrNotFound", err)
+	}
+	if err := store.Write(nfc, []byte("---\ntitle: new\n---\nnew\n")); err != nil {
+		t.Fatalf("Write(NFC) error = %v", err)
+	}
+	if b, _ := os.ReadFile(nfdAbs); string(b) != "other page" {
+		t.Fatalf("NFD file = %q, want untouched", b)
+	}
+	if err := store.Delete(nfc); err != nil {
+		t.Fatalf("Delete(NFC) error = %v", err)
+	}
+	if _, err := os.Lstat(nfdAbs); err != nil {
+		t.Fatalf("NFD file removed: %v", err)
+	}
+}
+
+// An exclude_read entry spelled in NFD must still block a caller that passes
+// the NFC spelling, whether the filesystem opens the NFC name directly (APFS)
+// or only through the NFD fallback (Linux, the macOS SMB client).
+func TestNFDFallbackHonorsExcludeRead(t *testing.T) {
+	root := t.TempDir()
+	private := norm.NFD.String("비공개")
+	store := newNFDTestStorage(t, root, &config.Config{ExcludeRead: []string{private}})
+	mustWriteFile(t, filepath.Join(root, private, "secret.md"), "secret")
+	nfc := norm.NFC.String("비공개/secret.md")
+
+	if _, _, err := store.Stat(nfc); !errors.Is(err, cverr.ErrPermission) {
+		t.Fatalf("Stat(NFC) error = %v, want ErrPermission", err)
+	}
+	if data, err := store.Read(nfc); !errors.Is(err, cverr.ErrPermission) {
+		t.Fatalf("Read(NFC) = %q, %v; want ErrPermission", data, err)
+	}
+}
+
+func TestStatNFDFallbackRejectsSymlink(t *testing.T) {
+	root := t.TempDir()
+	store := newNFDTestStorage(t, root, &config.Config{})
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	mustWriteFile(t, outside, "outside")
+	nfc := norm.NFC.String("sources/한글-링크.md")
+	if err := os.MkdirAll(filepath.Join(root, "sources"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, norm.NFD.String(nfc))); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Stat(nfc); !errors.Is(err, cverr.ErrSymlink) {
+		t.Fatalf("Stat(NFC) error = %v, want ErrSymlink", err)
+	}
+	if _, err := store.Read(nfc); !errors.Is(err, cverr.ErrSymlink) {
+		t.Fatalf("Read(NFC) error = %v, want ErrSymlink", err)
 	}
 }
 
@@ -502,6 +699,15 @@ func newTestStorage(t *testing.T, root string, cfg *config.Config) *FSStorage {
 		cfg.ExcludeRead = []string{}
 	}
 	return NewFSStorage(root, cfg)
+}
+
+// newNFDTestStorage forces the NFD fallback on, so its logic is exercised
+// on Linux, where the two spellings are distinct files a test can create.
+func newNFDTestStorage(t *testing.T, root string, cfg *config.Config) *FSStorage {
+	t.Helper()
+	fs := newTestStorage(t, root, cfg)
+	fs.nfdFallback = true
+	return fs
 }
 
 func mustWriteFile(t *testing.T, path, data string) {

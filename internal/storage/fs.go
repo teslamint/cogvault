@@ -5,20 +5,29 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/teslamint/cogvault/internal/adapter"
 	"github.com/teslamint/cogvault/internal/config"
 	cverr "github.com/teslamint/cogvault/internal/errors"
 	"github.com/teslamint/cogvault/internal/terms"
+	"golang.org/x/text/unicode/norm"
 )
 
 type FSStorage struct {
 	root string
 	cfg  *config.Config
 	mu   sync.Mutex
+	// nfdFallback enables the NFD retry in nfdAlias. It is off by default:
+	// on a normalization-sensitive filesystem the NFC and NFD spellings can
+	// be two different files, and the retry would read, overwrite, or delete
+	// one the caller never named. Only ingest turns it on, and only on macOS
+	// (EnableNFDFallback).
+	nfdFallback bool
 }
 
 func NewFSStorage(root string, cfg *config.Config) *FSStorage {
@@ -26,6 +35,17 @@ func NewFSStorage(root string, cfg *config.Config) *FSStorage {
 		root: root,
 		cfg:  cfg,
 	}
+}
+
+// EnableNFDFallback turns on the NFD retry for this store when the process
+// runs on macOS. Ingest calls it for the wiki it owns: there the macOS SMB
+// client can stop resolving an NFC page name after a directory listing while
+// the NFD name the server stores still resolves, and a missed lookup would
+// make ingest re-digest and overwrite an existing page. The retry is not a
+// general file-name policy, so MCP tools and other commands keep exact-path
+// lookups.
+func (fs *FSStorage) EnableNFDFallback() {
+	fs.nfdFallback = runtime.GOOS == "darwin"
 }
 
 func (fs *FSStorage) Read(path string) ([]byte, error) {
@@ -38,6 +58,16 @@ func (fs *FSStorage) Read(path string) ([]byte, error) {
 	}
 
 	data, err := os.ReadFile(absPath)
+	if errors.Is(err, os.ErrNotExist) {
+		alt, altErr := fs.nfdAlias(cleaned)
+		if altErr != nil {
+			return nil, fmt.Errorf("storage.Read %s: %w", path, altErr)
+		}
+		if alt == "" {
+			return nil, fmt.Errorf("storage.Read %s: %w", path, cverr.ErrNotFound)
+		}
+		data, err = os.ReadFile(alt)
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("storage.Read %s: %w", path, cverr.ErrNotFound)
 	}
@@ -66,6 +96,18 @@ func (fs *FSStorage) Write(path string, data []byte) error {
 
 	if cleaned == filepath.Clean(fs.cfg.SchemaPath()) {
 		return fmt.Errorf("storage.Write %s: %w", path, cverr.ErrPermission)
+	}
+
+	// Write to an existing NFD-named file instead of creating a second file
+	// beside it that Read and Stat would then prefer.
+	if _, statErr := os.Lstat(absPath); errors.Is(statErr, os.ErrNotExist) {
+		alt, altErr := fs.nfdAlias(cleaned)
+		if altErr != nil {
+			return fmt.Errorf("storage.Write %s: %w", path, altErr)
+		}
+		if alt != "" {
+			absPath = alt
+		}
 	}
 
 	if strings.EqualFold(filepath.Ext(cleaned), ".md") {
@@ -114,6 +156,10 @@ func (fs *FSStorage) Delete(path string) error {
 		return fmt.Errorf("storage.Delete %s: %w", path, cverr.ErrPermission)
 	}
 
+	absPath, err = fs.existingPath(absPath, cleaned)
+	if err != nil {
+		return fmt.Errorf("storage.Delete %s: %w", path, err)
+	}
 	if err := os.Remove(absPath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("storage.Delete %s: %w", path, cverr.ErrNotFound)
@@ -174,15 +220,16 @@ func (fs *FSStorage) Move(src, dst string) error {
 		return fmt.Errorf("storage.Move %s: %w", dst, cverr.ErrPermission)
 	}
 
-	if _, err := os.Stat(absSrc); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("storage.Move %s: %w", src, cverr.ErrNotFound)
-	} else if err != nil {
+	absSrc, err = fs.existingPath(absSrc, cleanedSrc)
+	if err != nil {
 		return fmt.Errorf("storage.Move %s: %w", src, err)
 	}
 
-	if _, err := os.Stat(absDst); err == nil {
+	// The destination check also tries the NFD spelling: a missed lookup
+	// would otherwise let the rename replace an existing page.
+	if _, err := fs.existingPath(absDst, cleanedDst); err == nil {
 		return fmt.Errorf("storage.Move %s: %w", dst, os.ErrExist)
-	} else if !errors.Is(err, os.ErrNotExist) {
+	} else if !errors.Is(err, cverr.ErrNotFound) {
 		return fmt.Errorf("storage.Move %s: %w", dst, err)
 	}
 
@@ -249,6 +296,13 @@ func (fs *FSStorage) Exists(path string) (bool, error) {
 		return false, nil
 	}
 
+	absPath, err = fs.existingPath(absPath, cleaned)
+	if errors.Is(err, cverr.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("storage.Exists %s: %w", path, err)
+	}
 	_, err = os.Stat(absPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -279,6 +333,10 @@ func (fs *FSStorage) statForSameFile(path string) (os.FileInfo, error) {
 	if fs.isExcludeRead(cleaned) {
 		return nil, fmt.Errorf("storage.SameFile %s: %w", path, cverr.ErrPermission)
 	}
+	absPath, err = fs.existingPath(absPath, cleaned)
+	if err != nil {
+		return nil, fmt.Errorf("storage.SameFile %s: %w", path, err)
+	}
 	info, err := os.Stat(absPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("storage.SameFile %s: %w", path, cverr.ErrNotFound)
@@ -298,6 +356,13 @@ func (fs *FSStorage) IsFile(path string) (bool, error) {
 		return false, nil
 	}
 
+	absPath, err = fs.existingPath(absPath, cleaned)
+	if errors.Is(err, cverr.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("storage.IsFile %s: %w", path, err)
+	}
 	info, err := os.Stat(absPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -319,12 +384,80 @@ func (fs *FSStorage) Stat(path string) (int64, time.Time, error) {
 
 	info, err := os.Stat(absPath)
 	if errors.Is(err, os.ErrNotExist) {
+		alt, altErr := fs.nfdAlias(cleaned)
+		if altErr != nil {
+			return 0, time.Time{}, fmt.Errorf("storage.Stat %s: %w", path, altErr)
+		}
+		if alt == "" {
+			return 0, time.Time{}, fmt.Errorf("storage.Stat %s: %w", path, cverr.ErrNotFound)
+		}
+		info, err = os.Stat(alt)
+	}
+	if errors.Is(err, os.ErrNotExist) {
 		return 0, time.Time{}, fmt.Errorf("storage.Stat %s: %w", path, cverr.ErrNotFound)
 	}
 	if err != nil {
 		return 0, time.Time{}, fmt.Errorf("storage.Stat %s: %w", path, err)
 	}
 	return info.Size(), info.ModTime(), nil
+}
+
+// existingPath returns absPath when it exists, else the NFD alias of cleaned
+// when that exists. A miss in both spellings returns cverr.ErrNotFound.
+func (fs *FSStorage) existingPath(absPath, cleaned string) (string, error) {
+	_, err := os.Lstat(absPath)
+	if err == nil {
+		return absPath, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	alt, err := fs.nfdAlias(cleaned)
+	if err != nil {
+		return "", err
+	}
+	if alt == "" {
+		return "", cverr.ErrNotFound
+	}
+	return alt, nil
+}
+
+// nfdAlias returns the absolute path of the NFD spelling of cleaned when that
+// spelling differs and exists, or "" when it does not. Ingest stores page
+// paths in NFC, but the NAS SMB client on macOS can stop resolving an NFC
+// name after a directory listing while still resolving the NFD name the
+// server stores, so a lookup that misses retries the NFD spelling. The
+// alias goes through resolvePath, so a symlink on it is rejected the same
+// way as on the original path; isExcludeRead already compared the original
+// path in NFC, which covers the alias.
+func (fs *FSStorage) nfdAlias(cleaned string) (string, error) {
+	if !fs.nfdFallback {
+		return "", nil
+	}
+	nfd := norm.NFD.String(cleaned)
+	if nfd == cleaned {
+		return "", nil
+	}
+	absPath, _, err := fs.resolvePath(nfd)
+	if errors.Is(err, syscall.ENAMETOOLONG) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(absPath)
+	// NFD can be longer than NFC; a name the filesystem cannot hold in NFD
+	// has no NFD file, so the original lookup's miss stands.
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENAMETOOLONG) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", cverr.ErrSymlink
+	}
+	return absPath, nil
 }
 
 func (fs *FSStorage) resolvePath(path string) (string, string, error) {
@@ -360,10 +493,13 @@ func (fs *FSStorage) resolvePath(path string) (string, string, error) {
 	return absPath, cleaned, nil
 }
 
+// isExcludeRead compares in NFC so an entry and a path that differ only in
+// Unicode normalization match: APFS and the SMB client resolve either
+// spelling to the same file.
 func (fs *FSStorage) isExcludeRead(path string) bool {
-	cleanedPath := filepath.Clean(path)
+	cleanedPath := norm.NFC.String(filepath.Clean(path))
 	for _, entry := range fs.cfg.ExcludeRead {
-		if adapter.HasPathPrefix(cleanedPath, filepath.Clean(entry)) {
+		if adapter.HasPathPrefix(cleanedPath, norm.NFC.String(filepath.Clean(entry))) {
 			return true
 		}
 	}

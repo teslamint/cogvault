@@ -118,7 +118,23 @@ type FSStorage struct { root string; cfg *config.Config; mu sync.Mutex }
 per-method checks). The v1 `Write` wiki-prefix check is **deleted**: the whole
 root is writable except `_schema.md` (guarded via `cfg.SchemaPath()`). New
 `Stat(path) (int64, time.Time, error)` uses `resolvePath` + `os.Stat` with the
-existing error mapping, feeding the index stat-gate. `Exists(path)` checks for
+existing error mapping, feeding the index stat-gate. When the path is missing,
+`Stat`, `Read`, `Write`, `Delete`, `Move` (source and destination), `SameFile`,
+`Exists`, and `IsFile` retry the NFD spelling of the name when the store's
+NFD fallback is on. It is off by default; only `cogvault ingest` turns it on
+(`EnableNFDFallback`), and only on macOS. MCP tools and other commands keep
+exact-path lookups, because the retry is not a general file-name policy: on a
+normalization-sensitive filesystem, such as the NAS disk under the container
+deployment, the two spellings can be separate files.
+`Write` updates an existing
+NFD-named file instead of creating a second spelling, and an NFD name too long
+for the filesystem counts as no alias. The alias goes through `resolvePath`,
+so a symlink is still rejected; `exclude_read` entries and paths compare in
+NFC, so an excluded path stays excluded in either spelling. The macOS SMB
+client can stop resolving an NFC
+name after a directory listing while the NFD name still resolves, and ingest
+would otherwise treat the page as missing and re-digest its source.
+`Exists(path)` checks for
 any existing path; `IsFile(path) (bool, error)` returns true only for regular
 files and, like every method, rejects a symlink component with `ErrSymlink`;
 excluded-read and missing paths return false.
