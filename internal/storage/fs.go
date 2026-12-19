@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/teslamint/cogvault/internal/adapter"
@@ -77,6 +78,18 @@ func (fs *FSStorage) Write(path string, data []byte) error {
 
 	if cleaned == filepath.Clean(fs.cfg.SchemaPath()) {
 		return fmt.Errorf("storage.Write %s: %w", path, cverr.ErrPermission)
+	}
+
+	// Write to an existing NFD-named file instead of creating a second file
+	// beside it that Read and Stat would then prefer.
+	if _, statErr := os.Lstat(absPath); errors.Is(statErr, os.ErrNotExist) {
+		alt, altErr := fs.nfdAlias(cleaned)
+		if altErr != nil {
+			return fmt.Errorf("storage.Write %s: %w", path, altErr)
+		}
+		if alt != "" {
+			absPath = alt
+		}
 	}
 
 	if strings.EqualFold(filepath.Ext(cleaned), ".md") {
@@ -391,11 +404,16 @@ func (fs *FSStorage) nfdAlias(cleaned string) (string, error) {
 		return "", nil
 	}
 	absPath, _, err := fs.resolvePath(nfd)
+	if errors.Is(err, syscall.ENAMETOOLONG) {
+		return "", nil
+	}
 	if err != nil {
 		return "", err
 	}
 	info, err := os.Lstat(absPath)
-	if errors.Is(err, os.ErrNotExist) {
+	// NFD can be longer than NFC; a name the filesystem cannot hold in NFD
+	// has no NFD file, so the original lookup's miss stands.
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENAMETOOLONG) {
 		return "", nil
 	}
 	if err != nil {

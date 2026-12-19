@@ -119,10 +119,12 @@ per-method checks). The v1 `Write` wiki-prefix check is **deleted**: the whole
 root is writable except `_schema.md` (guarded via `cfg.SchemaPath()`). New
 `Stat(path) (int64, time.Time, error)` uses `resolvePath` + `os.Stat` with the
 existing error mapping, feeding the index stat-gate. When the path is missing,
-`Stat`, `Read`, `Delete`, `Move` (source and destination), and `SameFile` retry
-the NFD spelling of the name (through `resolvePath`,
+`Stat`, `Read`, `Write`, `Delete`, `Move` (source and destination), and
+`SameFile` retry the NFD spelling of the name. `Write` updates an existing
+NFD-named file instead of creating a second spelling, and an NFD name too long
+for the filesystem counts as no alias. The alias goes through `resolvePath`,
 so a symlink is still rejected; `exclude_read` entries and paths compare in
-NFC, so an excluded path stays excluded in either spelling): the macOS SMB
+NFC, so an excluded path stays excluded in either spelling. The macOS SMB
 client can stop resolving an NFC
 name after a directory listing while the NFD name still resolves, and ingest
 would otherwise treat the page as missing and re-digest its source.

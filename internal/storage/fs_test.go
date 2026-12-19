@@ -253,6 +253,52 @@ func TestMutatorsFallBackToNFDName(t *testing.T) {
 	}
 }
 
+// Write must update an existing NFD-named file in place, not create a second
+// NFC-named file beside it.
+func TestWriteUpdatesNFDNamedFile(t *testing.T) {
+	root := t.TempDir()
+	store := newTestStorage(t, root, &config.Config{})
+	nfc := norm.NFC.String("sources/갱신.txt")
+	nfdAbs := filepath.Join(root, norm.NFD.String(nfc))
+	mustWriteFile(t, nfdAbs, "old")
+
+	if err := store.Write(nfc, []byte("new")); err != nil {
+		t.Fatalf("Write(NFC) error = %v", err)
+	}
+	if b, _ := os.ReadFile(nfdAbs); string(b) != "new" {
+		t.Fatalf("NFD file = %q, want updated in place", b)
+	}
+	ents, err := os.ReadDir(filepath.Join(root, "sources"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ents) != 1 {
+		t.Fatalf("sources/ has %d entries, want 1 (no second spelling)", len(ents))
+	}
+}
+
+// A missing page whose NFD spelling exceeds the name-length limit is still
+// reported as not found, not as an internal error.
+func TestMissingPageWithOverlongNFDNameIsNotFound(t *testing.T) {
+	root := t.TempDir()
+	store := newTestStorage(t, root, &config.Config{})
+	// 80 precomposed syllables: 240 bytes in NFC, 560 in NFD (limit 255).
+	name := "sources/" + strings.Repeat("한", 80) + ".md"
+	// The folder must exist, or the lookup stops there before the name.
+	if err := os.MkdirAll(filepath.Join(root, "sources"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Stat(name); !errors.Is(err, cverr.ErrNotFound) {
+		t.Fatalf("Stat() error = %v, want ErrNotFound", err)
+	}
+	if _, err := store.Read(name); !errors.Is(err, cverr.ErrNotFound) {
+		t.Fatalf("Read() error = %v, want ErrNotFound", err)
+	}
+	if err := store.Delete(name); !errors.Is(err, cverr.ErrNotFound) {
+		t.Fatalf("Delete() error = %v, want ErrNotFound", err)
+	}
+}
+
 // An exclude_read entry spelled in NFD must still block a caller that passes
 // the NFC spelling, whether the filesystem opens the NFC name directly (APFS)
 // or only through the NFD fallback (Linux, the macOS SMB client).
