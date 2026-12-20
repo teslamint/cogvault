@@ -364,8 +364,8 @@ func (c *Config) validate() error {
 		if err := validateOpenAIBaseURL(c.LLM.BaseURL); err != nil {
 			return err
 		}
-		if c.LLM.MaxInputChars <= 0 || c.LLM.MaxInputChars > 1000000 {
-			return fmt.Errorf("llm.max_input_chars: must be positive and at most 1000000")
+		if c.LLM.MaxInputChars <= 0 || c.LLM.MaxInputChars > 2000000 {
+			return fmt.Errorf("llm.max_input_chars: must be positive and at most 2000000")
 		}
 		for i, source := range c.Sources {
 			for _, typ := range source.Types {
